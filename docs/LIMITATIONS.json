@@ -1,0 +1,186 @@
+[
+  {
+    "id": "PM001",
+    "title": "Factory plugins and unmanaged files are protected",
+    "status": "enforced",
+    "enforcement": "validId, plan, checkOwned: only Npm* PluginApp packages; NbtAad needs explicit adoption",
+    "exit_criteria": "A new adapter defines an exact file inventory, lifecycle and conflict rules; it passes takeover and uninstall tests on supported firmware.",
+    "validation": "test_factory_and_manager_are_protected; test_no_takeover_of_unmanaged_namespace; test_adopt_aa_and_update_official_plugin"
+  },
+  {
+    "id": "PM002",
+    "title": "Exact firmware profile; no claim of universal ID5/ID6 support",
+    "status": "enforced",
+    "enforcement": "policy hashes HmiMain3D and both framework libraries; package must match; ELF32 ARM LE check",
+    "exit_criteria": "Publish device-tested ABI profiles, loader probes and a compatibility matrix. A matching hash alone is not hardware qualification.",
+    "validation": "test_policy_firmware_and_dependencies; QNX build; outstanding HU startup and ABI tests"
+  },
+  {
+    "id": "PM003",
+    "title": "Bounded flat packages and paths without symlinks",
+    "status": "enforced",
+    "enforcement": "fixed derived destinations, file allowlist, bounded manifests, path component checks; special mode bits and hard-linked inputs rejected",
+    "exit_criteria": "If archive or symlink support is needed, add a dedicated confined resolver and adversarial tests before enabling it.",
+    "validation": "test_source_and_destination_symlinks; test_corruption_extra_files_and_paths; test_special_modes_and_hardlinks_are_rejected"
+  },
+  {
+    "id": "PM004",
+    "title": "SHA-256 protects integrity, not publisher identity",
+    "status": "enforced",
+    "enforcement": "payload, staged files, installed files and recovery snapshots are checked",
+    "exit_criteria": "Keep these checks when adding signatures; add explicit authenticated release metadata.",
+    "validation": "test_corruption_extra_files_and_paths; test_corrupt_backup_preserves_pending"
+  },
+  {
+    "id": "PM005",
+    "title": "Only PluginApp and Android Auto; no install scripts or hmiplugins",
+    "status": "enforced",
+    "enforcement": "type-specific fixed five/six-file schemas; extra files and operations rejected",
+    "exit_criteria": "Add an independently reviewed adapter with bounded effects and firmware tests; never interpret arbitrary install scripts as root.",
+    "validation": "test_corruption_extra_files_and_paths; package builder manifest validation"
+  },
+  {
+    "id": "PM006",
+    "title": "Dependency resolution and shared libraries unsupported",
+    "status": "enforced",
+    "enforcement": "manifest accepts requires 0 only; additional files rejected",
+    "exit_criteria": "Implement version constraints, graph resolution, cycle/conflict detection and reverse-dependency checks on disable/remove.",
+    "validation": "test_policy_firmware_and_dependencies"
+  },
+  {
+    "id": "PM007",
+    "title": "Unsigned local packages require an explicit administrator profile",
+    "status": "enforced",
+    "enforcement": "absent/deny profile blocks mutation; allow-local-packages opt-in; target config must be root owned and not group/world writable",
+    "exit_criteria": "Signed manifests, a pinned trust store, key rotation/revocation and replay tests before offering third-party repositories.",
+    "validation": "test_policy_firmware_and_dependencies; outstanding target permission test"
+  },
+  {
+    "id": "PM008",
+    "title": "Manager cannot install, disable or overwrite itself",
+    "status": "enforced",
+    "enforcement": "NpmManager reserved in native engine and packager; manager binary outside package destinations",
+    "exit_criteria": "Independent recovery bootstrap plus a tested two-version manager update protocol.",
+    "validation": "test_factory_and_manager_are_protected"
+  },
+  {
+    "id": "PM009",
+    "title": "External file changes invalidate plans and rollback",
+    "status": "enforced",
+    "enforcement": "ownership hashes, unexpected files, plan tokens, revalidation after staging, 30-second UI confirmation",
+    "exit_criteria": "Add a reviewed reconcile workflow that shows differences and records explicit adoption; do not add a silent force flag.",
+    "validation": "test_modified_managed_files_are_not_overwritten; test_stale_plan_rejected; test_runtime_requires_restart_and_expires_confirmation"
+  },
+  {
+    "id": "PM010",
+    "title": "Target paths, permissions and remount must be tested on HU",
+    "status": "enforced",
+    "enforcement": "I/O failures abort; RO attempted even after RW mount fails; both primary and RO errors reported. Persistent volume-uncertain marker blocks mutations/recovery until successful RO or independent verification; HMI restart does not clear it.",
+    "exit_criteria": "Validate RO/RW transitions, SDK crypto/runtime availability and write/fsync failure handling on a bench HU.",
+    "validation": "QNX cross compilation; test_mount_and_hmi_exception_boundaries (27 remount combinations); test_mount_uncertainty_blocks_mutations_even_after_ram_gate_is_gone; hardware verification outstanding"
+  },
+  {
+    "id": "PM011",
+    "title": "No independent boot-time recovery if HMI cannot start",
+    "status": "partial",
+    "enforcement": "Pending journal blocks new transactions; recovery validates all backups before restoring and leaves pending on failure. Primary/recovery errors are both reported. Snapshot v2 contains mode/UID/GID; v1 is rejected. Off-board rescue_manager.py can quarantine the manager manifest, but availability during HMI failure is untested.",
+    "exit_criteria": "Install and test an independent recovery service outside HMI, including real power interruption and a rescue path.",
+    "validation": "test_process_interruption_each_commit_boundary; test_recovery_failures_and_interruption_are_retryable; test_corrupt_or_legacy_journal_never_starts_recovery; test_primary_and_recovery_errors_are_both_reported; real power-loss durability untested"
+  },
+  {
+    "id": "PM012",
+    "title": "Resource limits; backups are retained without automatic garbage collection",
+    "status": "enforced",
+    "enforcement": "32 MiB/file, 128 MiB/package, 512 directory entries, free-space check for staging/backup/recovery",
+    "exit_criteria": "Add quota and retention UI that never deletes an active recovery snapshot; benchmark memory/disk on HU.",
+    "validation": "test_storage_failures_before_commit_preserve_installation; test_partial_staging_write_and_usb_read_failure; backup retention/quota integration outstanding"
+  },
+  {
+    "id": "PM013",
+    "title": "One mutation per HMI session; multi-file updates are not globally atomic",
+    "status": "enforced",
+    "enforcement": "all targets on one volume; reboot gate before mutation; only changed content/mode/UID/GID is staged and replaced; recovery also skips unchanged live files. Full backups remain; multi-file rename is not globally atomic.",
+    "exit_criteria": "Validated loader shutdown/restart orchestration and independent recovery, or a tested generation-switch loader.",
+    "validation": "test_runtime_requires_restart_and_expires_confirmation; test_process_interruption_each_commit_boundary; test_adopt_aa_and_update_official_plugin; test_disable_enable_and_failed_update_leave_unchanged_files_in_place"
+  },
+  {
+    "id": "PM014",
+    "title": "Numeric versions only; downgrades use rollback",
+    "status": "enforced",
+    "enforcement": "major.minor.patch components 0..999; install requires a version increase",
+    "exit_criteria": "Implement documented prerelease/channel ordering and explicitly confirmed downgrade policy with migration checks.",
+    "validation": "test_same_package_and_downgrades_keep_backup"
+  },
+  {
+    "id": "PM015",
+    "title": "Identical package or state is a no-op",
+    "status": "enforced",
+    "enforcement": "plan refuses already installed manifest or already enabled/disabled state before creating a transaction",
+    "exit_criteria": "Keep no-op protection; a future repair action must be separate and explicit.",
+    "validation": "test_same_package_and_downgrades_keep_backup"
+  },
+  {
+    "id": "PM016",
+    "title": "One operation and one candidate per package ID",
+    "status": "enforced",
+    "enforcement": "process lock; duplicate USB candidates rejected; no unattended or queued operations",
+    "exit_criteria": "Add an explicit version selector and serial batch planner with per-package conflict checking.",
+    "validation": "catalog and lock paths; outstanding multi-device UI test"
+  },
+  {
+    "id": "PM017",
+    "title": "Parked-state confirmation is manual; Android Auto must be stopped",
+    "status": "partial",
+    "enforcement": "confirmation button says vehicle parked; AA PID/control-port checks; projection overlay blocks mutations when detected",
+    "exit_criteria": "Reliable gear/speed/parking-brake data with fail-closed freshness checks; tested AA stop/restart adapter.",
+    "validation": "target checks compiled; vehicle sensor gating and daemon lifecycle not hardware tested"
+  },
+  {
+    "id": "PM018",
+    "title": "USB/local CLI only; no network server or store",
+    "status": "not-implemented",
+    "enforcement": "no upload/listening endpoint or remote catalog in the manager",
+    "exit_criteria": "Authenticated session, signed packages, bounded upload staging and the same transaction API before adding Wi-Fi.",
+    "validation": "source review; network access limited to local AA control-port occupancy check"
+  },
+  {
+    "id": "PM019",
+    "title": "Native plugins are not sandboxed",
+    "status": "architectural",
+    "enforcement": "local trust opt-in; factory namespace protected; package signatures would not isolate running native code",
+    "exit_criteria": "Use an out-of-process plugin model with a restricted IPC API to provide actual isolation.",
+    "validation": "documented trust boundary; not a security sandbox claim"
+  },
+  {
+    "id": "PM020",
+    "title": "HMI UX/ABI and bootstrap are experimental",
+    "status": "partial",
+    "enforcement": "Lab-only HMI; empty firmware allowlist; pre-constructor gate; diagnostic bundle excludes HMI. onInit false aborts before handlers; callback C++ exceptions disable actions. SIGSEGV, memory corruption and loader faults remain outside these guards.",
+    "exit_criteria": "Verify list scrolling, text rendering, input ownership, entry-ID conflicts and helper failures on supported HU; add pre-load ABI probe.",
+    "validation": "QNX cross compilation and resource XML checks; test_mount_and_hmi_exception_boundaries uses fake BMW methods; real HMI/constructor/loader tests outstanding"
+  },
+  {
+    "id": "PM021",
+    "title": "Only a read-only diagnostic release may be used before bench qualification",
+    "status": "enforced",
+    "enforcement": "Default build and ZIP contain nbtpm-inspect only. Its source has no engine/HMI, mutating commands, remount, sockets or target file writes. Old bootstrap packages withdrawn.",
+    "exit_criteria": "Complete the independent recovery and ABI/power-loss checklist on a separate HU; diagnostics alone never approve installation.",
+    "validation": "test_inspector_has_no_mutating_commands_or_file_changes; archive exclusion assertions"
+  },
+  {
+    "id": "PM022",
+    "title": "HMI lab startup is one-shot, not production autostart",
+    "status": "enforced",
+    "enforcement": "An approved compiled profile and a private matching arm file <=60s old are required. Persistent O_EXCL attempt latch is written and synced before BMW code; kill flag denies startup. No automatic rearming.",
+    "exit_criteria": "Bench failure injection at constructor/init/loader, independent recovery validation and evidence-backed startup policy. A create() gate cannot prevent earlier dynamic-loader faults.",
+    "validation": "test_hmi_unreviewed_profile_cannot_start; test_hmi_arm_is_consumed_and_attempt_persists; test_hmi_expiry_future_clock_and_kill_flag; test_hmi_arm_permissions_and_fingerprint"
+  },
+  {
+    "id": "PM023",
+    "title": "File metadata support is limited to mode, UID and GID",
+    "status": "partial",
+    "enforcement": "Snapshot v2 records mode/UID/GID. Staging verifies ownership and applies chown before chmod. Installed ownership is retained on update; USB ownership is not imported. Special modes and hard links are rejected. ACLs, extended attributes and timestamps are not preserved or fully detected.",
+    "exit_criteria": "Inventory metadata on a separate QNX HU, add fail-closed detection or preservation of supported ACLs/attributes, and verify recovery with real target users and groups before deployment.",
+    "validation": "test_owner_and_mode_survive_update_rollback_and_recovery; test_special_modes_and_hardlinks_are_rejected; target metadata qualification outstanding"
+  }
+]

@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#include "engine.hpp"
+#include "writable.hpp"
+#if !defined(NBTPM_HOST) && !defined(NBTPM_LAB)
+#error The mutating manager is lab-only. Build nbtpm-inspect for diagnostics.
+#endif
+#include <map>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+extern char** environ;
+using namespace npm;
+static Layout layout;
+static std::string ram() { return layout.root + "/dev/shmem/nbtpm"; }
+static std::string statusFile() { return layout.root + "/var/opt/nbtpm/status"; }
+static void lockManager() {
+    int fd = open((ram() + ".lock").c_str(), O_RDWR | O_CREAT, 0600);
+    struct flock lock; memset(&lock, 0, sizeof(lock)); lock.l_type = F_WRLCK; lock.l_whence = SEEK_SET;
+    need(fd >= 0 && fcntl(fd, F_SETLK, &lock) == 0, "PM016", "Another manager operation is active");
+    // Remains open for this process's lifetime. No network listener or resident daemon.
+}
+static bool processAlive(int pid) { return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM); }
+static void stopped(const std::string& id) {
+#ifndef NBTPM_HOST
+    std::string state = layout.root + "/dev/shmem/nbt-aad-state";
+    if (exists(state)) {
+        std::istringstream in(read(state, 256)); std::string name; int pid = 0, overlay = 0; in >> name >> pid >> overlay;
+        need(!processAlive(pid) || overlay == 0, "PM017", "Exit Android Auto projection to iDrive first");
+        if (id == "NbtAad") need(!processAlive(pid), "PM017", "Use Android Auto Force Stop before changing its package");
+    }
+    if (id == "NbtAad") {
+        int fd = socket(AF_INET, SOCK_DGRAM, 0); need(fd >= 0, "PM017", "Cannot check Android Auto process");
+        struct sockaddr_in a; memset(&a, 0, sizeof(a)); a.sin_family = AF_INET; a.sin_port = htons(52790); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bool busy = bind(fd, (struct sockaddr*)&a, sizeof(a)) != 0; close(fd);
+        need(!busy, "PM017", "Android Auto control port is still occupied");
+    }
+#else
+    (void)id;
+#endif
+}
+static void remount(bool writable) {
+#ifdef __QNX__
+    char* args[] = { (char*)"/bin/mount", (char*)"-o", (char*)"remount", writable ? (char*)"rw" : (char*)"ro", (char*)"/fs/sda0", NULL };
+    pid_t pid; need(posix_spawn(&pid, args[0], NULL, NULL, args, environ) == 0, "PM010", "Cannot start mount");
+    int status; pid_t result;
+    do { result = waitpid(pid, &status, 0); } while (result < 0 && errno == EINTR);
+    need(result == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0, "PM010", "Cannot remount application volume");
+#else
+    (void)writable;
+#endif
+}
+static void rebootGate() { need(!exists(ram() + ".reboot"), "PM013", "Restart HMI before another mutation"); }
+static std::string recoveryTicket() {
+    policy(layout);
+    std::string tx = reference(layout.state + "/pending"); Snapshot s = snapshot(layout, tx);
+    return shaBytes(tx + "\n" + read(layout.state + "/transactions/" + tx + "/snapshot") + read(layout.config));
+}
+static std::string mountMarker() { return layout.root + "/var/opt/nbtpm/volume-uncertain"; }
+struct ApplicationMount {
+    void operator()(bool rw) const { remount(rw); }
+    void confirmReadOnly() const {
+        need(unlink(mountMarker().c_str()) == 0, "PM010", "Cannot clear mount uncertainty marker"); sync();
+    }
+};
+struct Mutation {
+    std::string action, arg, ticket;
+    Mutation(const std::string& a, const std::string& b, const std::string& c) : action(a), arg(b), ticket(c) {}
+    void operator()() const {
+        if (action == "recover") restore(layout, reference(layout.state + "/pending"));
+        else apply(layout, action, arg, ticket);
+    }
+};
+static void perform(const std::string& action, const std::string& arg, const std::string& ticket) {
+    need(!exists(mountMarker()), "PM010", "Application volume state uncertain; verify read-only state independently before clearing volume-uncertain");
+    std::string id;
+    if (action == "recover") {
+        need(ticket == recoveryTicket(), "PM009", "Recovery plan changed");
+        id = snapshot(layout, reference(layout.state + "/pending")).id;
+    } else { rebootGate(); Plan p = plan(layout, action, arg); need(p.token == ticket, "PM009", "Plan changed"); id = p.id; }
+    stopped(id);
+    // The reboot gate is persisted BEFORE touching the application volume. It also survives
+    // a helper crash immediately after commit, when the pending journal may already be gone.
+    std::string session = exists(ram() + ".session") ? read(ram() + ".session", 64) : "0\n";
+    atomicText(ram() + ".reboot", session);
+    writeNew(mountMarker(), "Read-only state must be confirmed before further mutations\n"); sync();
+    withWritable(ApplicationMount(), Mutation(action, arg, ticket));
+}
+struct Candidate { std::string id, folder; };
+static std::vector<Candidate> catalog() {
+    std::map<std::string, std::string> all;
+    std::vector<std::string> registered = entries(layout.state + "/registry");
+    std::vector<std::string> history = entries(layout.state + "/history");
+    registered.insert(registered.end(), history.begin(), history.end());
+    for (unsigned i = 0; i < registered.size(); ++i) { validId(registered[i]); all[registered[i]] = ""; }
+    if (exists(layout.plugins + "/NbtAad/NbtAad.manifest")) all["NbtAad"] = "";
+    std::vector<std::string> mounts = entries(layout.root + "/mnt");
+    for (unsigned i = 0; i < mounts.size(); ++i) if (mounts[i].substr(0,5) == "umass") {
+        std::string base = layout.root + "/mnt/" + mounts[i] + "/nbt-packages";
+        std::vector<std::string> packages = entries(base);
+        for (unsigned j = 0; j < packages.size(); ++j) {
+            std::string folder = base + "/" + packages[j]; Package p = loadPackage(folder);
+            need(all[p.id].empty(), "PM016", "Duplicate USB package: " + p.id); all[p.id] = folder;
+        }
+    }
+    std::vector<Candidate> out;
+    for (std::map<std::string,std::string>::const_iterator it = all.begin(); it != all.end(); ++it) {
+        Candidate c; c.id = it->first; c.folder = it->second; out.push_back(c);
+    }
+    return out;
+}
+static void status(const std::string& selection, const std::string& detail, const std::string& result) {
+    mkdirs(parent(statusFile())); atomicText(statusFile(), selection + "\n" + detail + "\n" + result + "\n");
+}
+static void cancelTicket() { if (exists(ram() + ".ticket")) need(unlink((ram() + ".ticket").c_str()) == 0, "PM010", "Cannot cancel confirmation"); }
+static void ui(const std::string& action, const std::string& parameter) {
+    if (action == "init") {
+        need(!parameter.empty() && parameter.size() <= 10 && parameter.find_first_not_of("0123456789") == std::string::npos,
+             "PM003", "Invalid HMI session");
+        int current = atoi(parameter.c_str()); need(current > 0 && current == getppid(), "PM003", "Session must be calling HMI process");
+        if (exists(ram() + ".reboot")) {
+            int previous = atoi(read(ram() + ".reboot", 64).c_str());
+            if (previous > 0 && previous != current && !processAlive(previous)) unlink((ram() + ".reboot").c_str());
+        }
+        atomicText(ram() + ".session", parameter + "\n"); cancelTicket();
+        status("NBT Plugin Manager", "USB packages / managed plugins", exists(layout.state + "/pending") ? "PM011: Recovery required" : "Scan to select a package"); return;
+    }
+    if (action == "confirm") {
+        std::istringstream in(read(ram() + ".ticket", 2048)); std::string op, arg, ticket, extra; long created;
+        long now = (long)time(NULL);
+        need(bool(in >> created >> op >> arg >> ticket) && !(in >> extra) && now >= created && now - created <= 30,
+             "PM009", "Confirmation expired; prepare the action again");
+        cancelTicket(); perform(op, arg, ticket);
+        status("Operation completed", "Settings and backups retained", "PM013: Restart iDrive now"); return;
+    }
+    cancelTicket();
+    if (action == "recover") {
+        std::string ticket = recoveryTicket(); std::ostringstream out; out << time(NULL) << " recover - " << ticket << "\n";
+        atomicText(ram() + ".ticket", out.str()); status("Recover interrupted operation", "Restores validated backup files", "Confirm within 30s, vehicle parked"); return;
+    }
+    std::vector<Candidate> items = catalog(); need(!items.empty(), "PM016", "No managed plugins or USB packages");
+    std::string selected = exists(ram() + ".selection") ? read(ram() + ".selection", 128) : "";
+    unsigned index = 0; for (unsigned i = 0; i < items.size(); ++i) if (items[i].id + "\n" == selected) index = i;
+    if (action == "next") index = (index + 1) % items.size();
+    Candidate c = items[index]; atomicText(ram() + ".selection", c.id + "\n");
+    std::string detail = "Unmanaged / absent";
+    if (exists(layout.registry(c.id))) { Record r = record(layout, c.id); detail = r.package.version + (r.enabled ? " enabled" : " disabled"); }
+    if (!c.folder.empty()) detail += " | USB " + loadPackage(c.folder).version;
+    if (action == "scan" || action == "next") { status(c.id, detail, "Select an action; no changes yet"); return; }
+    rebootGate();
+    std::string arg = action == "install" ? c.folder : c.id;
+    need(!arg.empty(), "PM016", "No USB update for selected plugin");
+    Plan p = plan(layout, action, arg); std::ostringstream out; out << time(NULL) << " " << action << " " << arg << " " << p.token << "\n";
+    atomicText(ram() + ".ticket", out.str()); status(c.id, p.summary, "Confirm within 30s, vehicle parked");
+}
+int main(int argc, char** argv) {
+    bool uiMode = false;
+    try {
+#ifdef NBTPM_HOST
+        need(argc >= 4 && std::string(argv[1]) == "--root", "PM003", "Host build requires --root SANDBOX");
+        std::string root = argv[2]; path(root, true); need(root != "/" && root.size() > 5, "PM003", "Unsafe sandbox root");
+        layout = Layout(root); argv += 2; argc -= 2;
+#endif
+        need(argc >= 2, "PM005", "Commands: fingerprint, inventory, plan ACTION ARG, apply ACTION ARG TOKEN, recover TOKEN, ui ACTION");
+        std::string command = argv[1];
+        if (command == "fingerprint") { printf("%s\n", deviceFingerprint(layout).c_str()); return 0; }
+        if (command == "inventory") {
+            std::vector<std::string> plugins = entries(layout.plugins);
+            for (unsigned i = 0; i < plugins.size(); ++i) {
+                bool managed = token(plugins[i]) && exists(layout.state + "/registry/" + plugins[i]);
+                printf("%s\t%s\n", plugins[i].c_str(), managed ? "managed" : "unmanaged: read-only");
+            }
+            return 0;
+        }
+        lockManager();
+        if (command == "plan") {
+            need(argc == 4, "PM005", "plan ACTION ARG"); rebootGate(); Plan p = plan(layout, argv[2], argv[3]);
+            printf("%s\nConfirm token: %s\n", p.summary.c_str(), p.token.c_str()); return 0;
+        }
+        if (command == "apply") { need(argc == 5, "PM005", "apply ACTION ARG TOKEN (vehicle must be parked)"); perform(argv[2], argv[3], argv[4]); printf("Completed. Restart HMI.\n"); return 0; }
+        if (command == "recover") {
+            if (argc == 2) { printf("Recovery token: %s\n", recoveryTicket().c_str()); return 0; }
+            need(argc == 3, "PM005", "recover [TOKEN]"); perform("recover", "-", argv[2]); return 0;
+        }
+        if (command == "ui") { uiMode = true; need(argc == 3 || argc == 4, "PM005", "ui ACTION [PID]"); ui(argv[2], argc == 4 ? argv[3] : ""); return 0; }
+        throw Error("PM005", "Unknown command");
+    } catch (const std::exception& e) {
+        fprintf(stderr, "%s\n", e.what());
+        if (uiMode) try { status("Action not completed", "See LIMITATIONS.md for the PM code", e.what()); } catch (...) {}
+        return 1;
+    }
+}
