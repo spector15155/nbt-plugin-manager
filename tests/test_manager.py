@@ -112,6 +112,7 @@ class ManagerTests(unittest.TestCase):
         newer = self.package("NpmDemo", "1.1.0")
         self.act("install", newer)
         self.assertIn("1.1.0", (self.state / "registry/NpmDemo").read_text())
+
         self.act("disable", "NpmDemo")
         self.assertFalse((self.plugins / "NpmDemo/NpmDemo.manifest").exists())
         self.assertTrue((self.state / "disabled/NpmDemo.manifest").exists())
@@ -120,6 +121,72 @@ class ManagerTests(unittest.TestCase):
         self.assertFalse((self.state / "registry/NpmDemo").exists())
         self.act("rollback", "NpmDemo")
         self.assertIn("1.1.0", (self.state / "registry/NpmDemo").read_text())
+
+    def test_recovery_repairs_empty_truncated_and_missing_live_files(self):
+        self.act("install", self.pkg)
+        before = self.contents()
+        newer = self.package("NpmDemo", "2.0.0")
+        lib = self.plugins / "NpmDemo/libNpmDemo.so"
+        metadata = (lib.stat().st_mode, lib.stat().st_uid, lib.stat().st_gid)
+        for content in (b"", b"broken", None):
+            with self.subTest(content=content):
+                self.act("install", newer, fault=107, code=88)
+                if content is None: lib.unlink()
+                else: lib.write_bytes(content)
+                self.run_driver("recover")
+                self.assertEqual(before, self.contents())
+                self.assertEqual(metadata, (lib.stat().st_mode, lib.stat().st_uid, lib.stat().st_gid))
+                self.assertFalse((self.state / "pending").exists())
+
+    def test_recovery_removes_empty_file_when_snapshot_requires_absence(self):
+        self.act("install", self.pkg, fault=100, code=88)
+        lib = self.plugins / "NpmDemo/libNpmDemo.so"
+        lib.write_bytes(b"")
+        self.run_driver("recover")
+        self.assertEqual({}, self.contents())
+        self.assertFalse((self.state / "pending").exists())
+
+    def test_recovery_rejects_unsafe_destinations_before_any_replacement(self):
+        self.act("install", self.pkg)
+        newer = self.package("NpmDemo", "2.0.0")
+        lib = self.plugins / "NpmDemo/libNpmDemo.so"
+        dest = self.plugins / "NpmDemo/NpmDemo.xml"
+        outside = self.root / "unmanaged"
+        outside.write_bytes(b"untouched")
+        for kind in ("symlink", "hardlink", "directory", "fifo", "special-mode"):
+            with self.subTest(kind=kind):
+                self.act("install", newer, fault=107, code=88)
+                lib.write_bytes(b"")
+                original = dest.read_bytes()
+                dest.unlink()
+                if kind == "symlink": dest.symlink_to(outside)
+                elif kind == "hardlink": os.link(outside, dest)
+                elif kind == "directory": dest.mkdir()
+                elif kind == "fifo": os.mkfifo(dest)
+                else:
+                    dest.write_bytes(b"")
+                    dest.chmod(0o4644)
+                result = self.run_driver("recover", code=1)
+                self.assertIn("PM003", result.stderr)
+                self.assertEqual(b"", lib.read_bytes())
+                self.assertEqual(b"untouched", outside.read_bytes())
+                self.assertTrue((self.state / "pending").exists())
+                if kind == "directory": dest.rmdir()
+                else: dest.unlink()
+                dest.write_bytes(original)
+                self.run_driver("recover")
+
+    def test_empty_backup_is_rejected_even_when_live_file_is_empty(self):
+        self.act("install", self.pkg)
+        newer = self.package("NpmDemo", "2.0.0")
+        self.act("install", newer, fault=100, code=88)
+        (self.plugins / "NpmDemo/libNpmDemo.so").write_bytes(b"")
+        tx = (self.state / "pending").read_text().strip()
+        (self.state / "transactions" / tx / "old-0").write_bytes(b"")
+        before = self.contents()
+        self.run_driver("recover", code=1)
+        self.assertEqual(before, self.contents())
+        self.assertTrue((self.state / "pending").exists())
 
     def test_adopt_aa_and_update_official_plugin(self):
         aa = self.package("NbtAad", "1.0.0")

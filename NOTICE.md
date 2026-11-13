@@ -8,3 +8,5 @@ The BMW PluginApp ABI declarations, vtable construction, and placeholder icon de
 License: PolyForm Noncommercial 1.0.0; see [LICENSE.md](LICENSE.md).
 
 QNX SDP and the BMW runtime are external dependencies and are not distributed. The HMI library resolves BMW symbols at runtime; successful linking does not establish ABI compatibility.
+
+Recovery design references: `deathwalker80/nbt-aa-tile` (PolyForm Noncommercial 1.0.0) and `Yalozo/nbt-aad-usb-tools` (MIT). Their launcher and installer designs were inspected locally; the boot gate is independently implemented and does not bundle their scripts or binaries.

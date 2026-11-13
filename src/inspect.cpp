@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Read-only executable: no engine, HMI ABI, sockets, remount, process control or writes.
 #include "fs.hpp"
+#include <sys/statvfs.h>
 int main(int argc, char** argv) {
     try {
         std::string root;
@@ -8,9 +9,18 @@ int main(int argc, char** argv) {
         npm::need(argc >= 4 && std::string(argv[1]) == "--root", "PM003", "Host inspector requires --root SANDBOX");
         root = argv[2]; npm::path(root, true); argv += 2; argc -= 2;
 #endif
-        npm::need(argc == 2, "PM021", "Usage: nbtpm-inspect fingerprint | inventory | status");
+        npm::need(argc == 2, "PM021", "Usage: nbtpm-inspect fingerprint | inventory | status | readonly | capabilities");
         std::string command(argv[1]);
-        if (command == "fingerprint") {
+        if (command == "capabilities") {
+            puts("NBTPM-INSPECT-2 fingerprint readonly");
+        } else if (command == "readonly") {
+            const std::string volume = root + "/fs/sda0";
+            npm::path(volume);
+            struct statvfs volume_status;
+            npm::need(statvfs(volume.c_str(), &volume_status) == 0, "PM021", "Cannot inspect application volume mount flags");
+            npm::need((volume_status.f_flag & ST_RDONLY) != 0, "PM021", "Application volume is not read-only");
+            puts("APP_VOLUME_READ_ONLY");
+        } else if (command == "fingerprint") {
             const char* paths[] = { "/fs/sda0/opt/hmi/ID5/bin/HmiMain3D", "/fs/sda0/opt/hmi/ID5/lib/libAppFramework.A.so", "/fs/sda0/opt/hmi/ID5/lib/libCoreFramework.A.so" };
             std::string hashes;
             for (unsigned i = 0; i < 3; ++i) hashes += npm::sha(root + paths[i], 128UL * 1024 * 1024) + "\n";

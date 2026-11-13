@@ -54,6 +54,7 @@ Factory plugins and `NpmManager` are protected. Install scripts, dependencies, s
 - [Diagnostics](docs/DIAGNOSTICS.md): available read-only commands.
 - [Lab workflow](docs/LAB.md): package format, profiles, and CLI.
 - [Safety](docs/SAFETY.md): safeguards, known gaps, and bench requirements.
+- [Recovery gate](docs/RECOVERY.md): independent one-shot lab gate, USB stop marker, and missing boot integration.
 - [Limitations](docs/LIMITATIONS.md): stable PM error codes and development tasks.
 
 See [LICENSE.md](LICENSE.md) and [NOTICE.md](NOTICE.md) for license and attribution.

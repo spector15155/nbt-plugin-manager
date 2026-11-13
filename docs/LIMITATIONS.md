@@ -33,3 +33,4 @@ Generated with `python tools/limitations.py`. Edit the JSON source, then regener
 | PM021 | Only a read-only diagnostic release may be used before bench qualification | enforced |
 | PM022 | HMI lab startup is one-shot, not production autostart | enforced |
 | PM023 | File metadata support is limited to mode, UID and GID | partial |
+| PM024 | Independent one-shot recovery gate has no qualified boot integration | partial |

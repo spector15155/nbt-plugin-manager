@@ -15,7 +15,7 @@ try {
     if ($LabBuild) {
         & python tools/resources.py
         if ($LASTEXITCODE -ne 0) { throw 'Resource build failed' }
-        $outputs += @('build/lab/nbtpm','build/lab/NpmManager/libNpmManager.so')
+        $outputs += @('build/lab/nbtpm','build/lab/NpmManager/libNpmManager.so','build/lab/nbtpm-boot-guard')
     }
     & "$env:QNX_HOST/usr/bin/make.exe" @outputs
     if ($LASTEXITCODE -ne 0) { throw 'QNX build failed' }

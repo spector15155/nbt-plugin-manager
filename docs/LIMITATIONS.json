@@ -83,9 +83,9 @@
     "id": "PM011",
     "title": "No independent boot-time recovery if HMI cannot start",
     "status": "partial",
-    "enforcement": "Pending journal blocks new transactions; recovery validates all backups before restoring and leaves pending on failure. Primary/recovery errors are both reported. Snapshot v2 contains mode/UID/GID; v1 is rejected. Off-board rescue_manager.py can quarantine the manager manifest, but availability during HMI failure is untested.",
+    "enforcement": "Pending journal blocks new transactions; recovery validates all backups before restoring and leaves pending on failure. Primary/recovery errors are both reported. Snapshot v2 contains mode/UID/GID; v1 is rejected. Off-board rescue_manager.py can quarantine the manager manifest, but availability during HMI failure is untested. Empty live files can be restored; all destinations are checked before replacement, and empty backups are rejected.",
     "exit_criteria": "Install and test an independent recovery service outside HMI, including real power interruption and a rescue path.",
-    "validation": "test_process_interruption_each_commit_boundary; test_recovery_failures_and_interruption_are_retryable; test_corrupt_or_legacy_journal_never_starts_recovery; test_primary_and_recovery_errors_are_both_reported; real power-loss durability untested"
+    "validation": "test_process_interruption_each_commit_boundary; test_recovery_failures_and_interruption_are_retryable; test_corrupt_or_legacy_journal_never_starts_recovery; test_primary_and_recovery_errors_are_both_reported; real power-loss durability untested; test_recovery_repairs_empty_truncated_and_missing_live_files; test_recovery_rejects_unsafe_destinations_before_any_replacement; test_empty_backup_is_rejected_even_when_live_file_is_empty"
   },
   {
     "id": "PM012",
@@ -182,5 +182,13 @@
     "enforcement": "Snapshot v2 records mode/UID/GID. Staging verifies ownership and applies chown before chmod. Installed ownership is retained on update; USB ownership is not imported. Special modes and hard links are rejected. ACLs, extended attributes and timestamps are not preserved or fully detected.",
     "exit_criteria": "Inventory metadata on a separate QNX HU, add fail-closed detection or preservation of supported ACLs/attributes, and verify recovery with real target users and groups before deployment.",
     "validation": "test_owner_and_mode_survive_update_rollback_and_recovery; test_special_modes_and_hardlinks_are_rejected; target metadata qualification outstanding"
+  },
+  {
+    "id": "PM024",
+    "title": "Independent one-shot recovery gate has no qualified boot integration",
+    "status": "partial",
+    "enforcement": "Lab-only nbtpm-boot-guard pins firmware/manifest/library hashes, persists trial attempt before permission, and quarantines only NpmManager.manifest on the next attempt, USB stop or disable. Existing quarantine is preserved; manager lock and mount uncertainty handling apply. Empty target allowlist blocks target writes. Not installed or included in diagnostic ZIP.",
+    "exit_criteria": "Prove execution before every HMI plugin scan, serialized loader/quarantine, independent dependencies, safe stock-HMI fallback, actual manifest exclusion, mount state and power-loss durability on bench hardware before adding profiles. No general package rollback or automatic success acceptance yet.",
+    "validation": "tests/test_boot_guard.py; QNX ARM cross compilation; real boot ordering and power-loss tests outstanding"
   }
 ]

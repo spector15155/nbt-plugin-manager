@@ -83,6 +83,18 @@ inline bool sameImage(const Image& a, const Image& b) {
     return a.present == b.present && (!a.present ||
         (a.expected == b.expected && a.mode == b.mode && a.uid == b.uid && a.gid == b.gid));
 }
+// Only recovery may inspect an empty live file. Package inputs and backups remain nonempty.
+inline Image recoveryImage(const std::string& p) {
+    path(p);
+    if (!exists(p)) return Image();
+    struct stat st;
+    need(lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+         !(st.st_mode & 07000) && st.st_size >= 0 &&
+         (unsigned long long)st.st_size <= MAX_FILE, "PM003", "Unsafe recovery destination: " + p);
+    if (st.st_size != 0) return fromFile(p);
+    Image i; i.present = true; i.source = p; i.mode = st.st_mode & 0777;
+    i.uid = st.st_uid; i.gid = st.st_gid; i.expected = shaBytes(""); return i;
+}
 struct Snapshot { std::string id; std::vector<Image> images; std::vector<File> files; };
 inline Snapshot snapshot(const Layout& l, const std::string& txn) {
     need(token(txn) && txn.substr(0,3) == "tx-", "PM011", "Invalid transaction reference");
@@ -108,9 +120,11 @@ inline Snapshot snapshot(const Layout& l, const std::string& txn) {
 }
 inline void restore(const Layout& l, const std::string& txn, int fault = -1) {
     Snapshot snap = snapshot(l, txn); std::vector<std::string> slots = l.slots(snap.id);
+    // Reject unsafe destinations before changing any live file.
+    for (unsigned i = 0; i < slots.size(); ++i) recoveryImage(slots[i]);
     for (unsigned i = 0; i < slots.size(); ++i) {
         path(slots[i]);
-        if (!sameImage(fromFile(slots[i]), snap.images[i])) {
+        if (!sameImage(recoveryImage(slots[i]), snap.images[i])) {
         if (snap.images[i].present) {
             mkdirs(parent(slots[i])); std::string tmp = slots[i] + ".npm-restore";
             path(tmp); if (exists(tmp)) need(unlink(tmp.c_str()) == 0, "PM010", "Cannot clear recovery scratch");
