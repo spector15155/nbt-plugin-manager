@@ -1,0 +1,192 @@
+{
+  "schema": "NBTPM-OFFLINE-ABI-1",
+  "firmware_fingerprint": "fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df82408f2",
+  "firmware_sha256": {
+    "HmiMain3D": "fe770d1957fdfcd250d1f8cf7fba0e9a7c25e8c053e59f04f3274055fedda935",
+    "libAppFramework.A.so": "ef2488b007d592301d8f21d9aa60771ad552d06b5e97c29e7813e3946644d820",
+    "libCoreFramework.A.so": "cb0e488d1ebe2e30de87bb56f0e93d6a2d76b44309b0b47fef5b0b7cec048973"
+  },
+  "plugin_sha256": "c8ebba69ff46a81caee86a8771966ae489527757012ae2afcc89f457ed50fea3",
+  "static_contract_checks_match": true,
+  "native_compatibility_verified": false,
+  "recovery_verified": false,
+  "profile_approved": false,
+  "required_source_symbol_providers": {
+    "_ZN3bmw9PluginAppC1ERNS_11IDispatcherENS_11BasicStringIcEEjjNS_20RHMIInterfaceVersionERKNS_6BundleES8_": [
+      "libAppFramework.A.so"
+    ],
+    "_ZN3bmw11BasicStringIcEC1EPKc": [
+      "HmiMain3D",
+      "libAppFramework.A.so"
+    ],
+    "_ZN3bmw11BasicStringIcEC1ERKS1_": [
+      "HmiMain3D",
+      "libAppFramework.A.so",
+      "libCoreFramework.A.so"
+    ],
+    "_ZN3bmw11BasicStringIcED1Ev": [
+      "HmiMain3D",
+      "libAppFramework.A.so",
+      "libCoreFramework.A.so"
+    ],
+    "_ZN3bmw9PluginApp10addHandlerEjRKNS_8DelegateIbRKNS_6ParcelEvvvEE": [
+      "libAppFramework.A.so"
+    ],
+    "_ZN3bmw9PluginApp4postEPNS_8RunnableEj": [
+      "libAppFramework.A.so"
+    ],
+    "_ZN3bmw9PluginApp11updateModelEjPKc": [
+      "libAppFramework.A.so"
+    ],
+    "_ZN3bmw9PluginApp6onInitEv": [
+      "libAppFramework.A.so"
+    ],
+    "_ZN3bmw9PluginApp10onFinalizeEv": [
+      "libAppFramework.A.so"
+    ],
+    "_ZTVN3bmw9PluginAppE": [
+      "libAppFramework.A.so"
+    ],
+    "_ZTVN3bmw8RunnableE": [
+      "HmiMain3D",
+      "libAppFramework.A.so",
+      "libCoreFramework.A.so"
+    ]
+  },
+  "plugin_app_vtable": {
+    "matches": true,
+    "symbol_size": 172,
+    "primary_slots_checked": 34,
+    "slots": {
+      "0": {
+        "expected": "_ZN3bmw9PluginAppD1Ev",
+        "observed": "_ZN3bmw9PluginAppD1Ev"
+      },
+      "1": {
+        "expected": "_ZN3bmw9PluginAppD0Ev",
+        "observed": "_ZN3bmw9PluginAppD0Ev"
+      },
+      "21": {
+        "expected": "_ZN3bmw9PluginApp7onErrorEjRKNS_11BasicStringIcEE",
+        "observed": "_ZN3bmw9PluginApp7onErrorEjRKNS_11BasicStringIcEE"
+      },
+      "22": {
+        "expected": "_ZN3bmw9PluginApp6onInitEv",
+        "observed": "_ZN3bmw9PluginApp6onInitEv"
+      },
+      "23": {
+        "expected": "_ZN3bmw9PluginApp10onFinalizeEv",
+        "observed": "_ZN3bmw9PluginApp10onFinalizeEv"
+      }
+    },
+    "offset_to_top_zero": true,
+    "secondary_header_matches": true
+  },
+  "runnable_vtable": {
+    "matches": true,
+    "symbol_size": 20,
+    "primary_slots_checked": 3,
+    "slots": {
+      "0": {
+        "expected": "_ZN3bmw8RunnableD1Ev",
+        "observed": "_ZN3bmw8RunnableD1Ev"
+      },
+      "1": {
+        "expected": "_ZN3bmw8RunnableD0Ev",
+        "observed": "_ZN3bmw8RunnableD0Ev"
+      },
+      "2": {
+        "expected": "__cxa_pure_virtual",
+        "observed": "__cxa_pure_virtual"
+      }
+    },
+    "offset_to_top_zero": true,
+    "secondary_header_matches": null
+  },
+  "constructor_import_present_in_plugin": false,
+  "plugin_undefined_symbols": [
+    "SHA256",
+    "SHA256_Final",
+    "SHA256_Init",
+    "SHA256_Update",
+    "_Jv_RegisterClasses",
+    "_Stderr",
+    "_ZN3bmw9PluginApp10addHandlerEjRKNS_8DelegateIbRKNS_6ParcelEvvvEE",
+    "_ZN3bmw9PluginApp10onFinalizeEv",
+    "_ZN3bmw9PluginApp11updateModelEjPKc",
+    "_ZN3bmw9PluginApp4postEPNS_8RunnableEj",
+    "_ZN3bmw9PluginApp6onInitEv",
+    "_ZN9__gnu_cxx18__exchange_and_addEPVii",
+    "_ZNKSs17find_first_not_ofEPKcjj",
+    "_ZNKSs4findEPKcjj",
+    "_ZNKSs4findEcj",
+    "_ZNKSs7compareEPKc",
+    "_ZNKSt13runtime_error4whatEv",
+    "_ZNSs4_Rep10_M_destroyERKSaIcE",
+    "_ZNSs4_Rep20_S_empty_rep_storageE",
+    "_ZNSs6appendEPKcj",
+    "_ZNSs6appendERKSs",
+    "_ZNSs7reserveEj",
+    "_ZNSsC1EPKcRKSaIcE",
+    "_ZNSsC1ERKSs",
+    "_ZNSsC1ERKSsjj",
+    "_ZNSsD1Ev",
+    "_ZNSt13runtime_errorC2ERKSs",
+    "_ZNSt13runtime_errorD2Ev",
+    "_ZSt20__throw_out_of_rangePKc",
+    "_ZSt9terminatev",
+    "_ZTISt13runtime_error",
+    "_ZTVN10__cxxabiv120__si_class_type_infoE",
+    "_ZdlPv",
+    "__aeabi_unwind_cpp_pr0",
+    "__cxa_allocate_exception",
+    "__cxa_begin_catch",
+    "__cxa_call_unexpected",
+    "__cxa_end_catch",
+    "__cxa_end_cleanup",
+    "__cxa_finalize",
+    "__cxa_free_exception",
+    "__cxa_rethrow",
+    "__cxa_throw",
+    "__deregister_frame_info",
+    "__get_errno_ptr",
+    "__gxx_personality_v0",
+    "__register_frame_info",
+    "close",
+    "dlsym",
+    "environ",
+    "fclose",
+    "ferror",
+    "fgets",
+    "fopen",
+    "fread",
+    "fwrite",
+    "getpid",
+    "lstat",
+    "open",
+    "posix_spawn",
+    "posix_spawn_file_actions_addclose",
+    "posix_spawn_file_actions_adddup2",
+    "posix_spawn_file_actions_destroy",
+    "posix_spawn_file_actions_init",
+    "snprintf",
+    "sprintf",
+    "strcspn",
+    "strlen",
+    "waitpid"
+  ],
+  "plugin_needed_libraries": [
+    "libcrypto.so.1",
+    "libstdc++.so.6",
+    "libm.so.2",
+    "libc.so.3"
+  ],
+  "runtime_dependency_resolution_verified": false,
+  "object_storage_size_verified": false,
+  "notes": [
+    "Source contract checks include constructor/string calls even if a closed gate removed them from the installed binary.",
+    "Vtable symbol sizes include secondary groups; the primary table copy is 2 header words plus 34 slots.",
+    "Symbol availability and selected table entries do not prove ABI calling conventions, object size, loader binding or runtime behavior.",
+    "No binary input was executed, no HU was contacted, and no approval/arm/boot file was changed."
+  ]
+}

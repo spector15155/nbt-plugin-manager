@@ -55,6 +55,19 @@ class BootGuardTests(unittest.TestCase):
         self.assertTrue(self.manifest.exists())
         self.assertFalse((self.base / "boot-attempt").exists())
 
+    def test_system_var_alias_trial_and_quarantine_use_physical_state(self):
+        target = self.root / "fs/sda1"
+        (self.root / "var").rename(target)
+        (self.root / "var").symlink_to("/fs/sda1", target_is_directory=True)
+        self.base = target / "opt/nbtpm"
+        self.run_guard("arm")
+        self.assertIn("TRIAL_ALLOWED", self.run_guard("gate"))
+        self.assertTrue((self.base / "boot-attempt").exists())
+        self.run_guard("gate", 20)
+        self.assertFalse(self.manifest.exists())
+        self.assertTrue((self.base / "hmi-disabled").exists())
+        self.assertEqual(self.saved.read_text(), "manager-manifest\n")
+
     def test_attempt_latched_before_permission_second_gate_quarantines(self):
         self.run_guard("arm")
         self.assertIn("TRIAL_ALLOWED", self.run_guard("gate"))

@@ -8,7 +8,7 @@ namespace npmguard {
 // including after a clean shutdown: this is a one-shot lab trial, not an automatic retry.
 inline bool acquire(const npm::Layout& l, bool reviewedProfile, long now) {
     if (!reviewedProfile) return false;
-    std::string base = l.root + "/var/opt/nbtpm/";
+    std::string base = l.settings() + "/";
     if (npm::exists(base + "hmi-disabled") || npm::exists(base + "hmi-attempt")) return false;
     std::string arm = base + "hmi-arm";
     npm::path(arm); struct stat st = npm::regular(arm, 256);

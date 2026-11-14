@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Read-only executable: no engine, HMI ABI, sockets, remount, process control or writes.
-#include "fs.hpp"
+#include "settings.hpp"
 #include <sys/statvfs.h>
 int main(int argc, char** argv) {
     try {
@@ -39,8 +39,13 @@ int main(int argc, char** argv) {
             printf("Diagnostic build. No mutations or HMI installation available.\n");
             const char* paths[] = { "/var/opt/nbtpm/hmi-disabled", "/var/opt/nbtpm/hmi-attempt",
                 "/fs/sda0/opt/nbtpm/pending", "/var/opt/nbtpm/volume-uncertain" };
-            for (unsigned i = 0; i < sizeof(paths)/sizeof(paths[0]); ++i)
-                printf("%s: %s\n", paths[i], npm::exists(root + paths[i]) ? "present" : "absent");
+            npm::SettingsRoot settings(root);
+            for (unsigned i = 0; i < sizeof(paths)/sizeof(paths[0]); ++i) {
+                std::string logical(paths[i]);
+                std::string actual = i == 2 ? root + logical : settings.file(logical.substr(logical.rfind('/') + 1));
+                npm::path(actual);
+                printf("%s: %s\n", paths[i], npm::exists(actual) ? "present" : "absent");
+            }
         } else throw npm::Error("PM021", "Diagnostic build refuses this command");
         return 0;
     } catch (const std::exception& e) { fprintf(stderr, "%s\n", e.what()); return 1; }

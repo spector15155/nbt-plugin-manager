@@ -299,6 +299,40 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(status.returncode, 0, status.stderr)
         self.assertIn("/var/opt/nbtpm/volume-uncertain: present", status.stdout)
 
+    def use_system_var_alias(self):
+        target = self.root / "fs/sda1"
+        (self.root / "var").rename(target)
+        (self.root / "var").symlink_to("/fs/sda1", target_is_directory=True)
+        self.config = target / "opt/nbtpm/device.conf"
+        return target / "opt/nbtpm"
+
+    def test_system_var_alias_supports_profile_install_and_persistent_hmi_latch(self):
+        base = self.use_system_var_alias()
+        self.act("install", self.pkg)
+        arm = base / "hmi-arm"
+        arm.write_text(f"NBTPM-HMI-1 {self.firmware} 100\n")
+        arm.chmod(0o600)
+        self.assertEqual(self.run_driver("guard", "reviewed", "100").stdout.strip(), "allowed")
+        self.assertFalse(arm.exists())
+        self.assertEqual((base / "hmi-attempt").read_text(), self.firmware + "\n")
+        self.assertEqual(self.run_driver("approved").stdout.strip(), "no")
+        self.assertEqual(self.run_driver("guard", "reviewed", "100").stdout.strip(), "denied")
+
+    def test_system_var_alias_supports_mount_uncertainty_and_recovery(self):
+        base = self.use_system_var_alias()
+        marker = base / "volume-uncertain"
+        marker.write_text("uncertain")
+        result = subprocess.run([str(self.cli), "--root", str(self.root), "apply", "install", str(self.pkg), self.plan("install", self.pkg)], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("volume state uncertain", result.stderr)
+        status = subprocess.run([str(self.inspector), "--root", str(self.root), "status"], text=True, capture_output=True)
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertIn("volume-uncertain: present", status.stdout)
+        marker.unlink()
+        self.run_driver("apply", "install", self.pkg, self.plan("install", self.pkg), "100", code=88)
+        self.run_driver("recover")
+        self.assertFalse((self.state / "pending").exists())
+
     def test_commit_rename_failure_rolls_back(self):
         self.act("install", self.pkg)
         before = self.contents()

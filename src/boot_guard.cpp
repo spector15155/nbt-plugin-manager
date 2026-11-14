@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Independent, one-shot LAB gate. No boot hook is installed by this program.
-#include "fs.hpp"
+#include "settings.hpp"
 #include "writable.hpp"
 #include "../hmi/approved_profiles.hpp"
 #include <spawn.h>
@@ -11,7 +11,8 @@
 extern char** environ;
 using namespace npm;
 static std::string root;
-static std::string base() { return root + "/var/opt/nbtpm/"; }
+static SettingsRoot settings;
+static std::string base() { return settings.base() + "/"; }
 static std::string manifest() { return root + "/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest"; }
 static std::string saved() { return root + "/fs/sda0/opt/nbtpm/quarantine/NpmManager.manifest"; }
 static void privateFile(const std::string& file) {
@@ -113,6 +114,7 @@ int main(int argc, char** argv) {
         need(argc == first + 1, "PM011", "Usage: nbtpm-boot-guard status|arm|gate|disable");
         std::string action = argv[first];
         need(action == "status" || action == "arm" || action == "gate" || action == "disable", "PM011", "Unknown action");
+        settings = SettingsRoot(root);
         checkBase();
         const char* states[] = { "boot-trial", "boot-attempt", "hmi-disabled", "hmi-attempt", "volume-uncertain" };
         for (unsigned i = 0; i < 5; ++i) if (exists(base() + states[i])) privateFile(base() + states[i]);

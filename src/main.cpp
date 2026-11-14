@@ -14,7 +14,7 @@ extern char** environ;
 using namespace npm;
 static Layout layout;
 static std::string ram() { return layout.root + "/dev/shmem/nbtpm"; }
-static std::string statusFile() { return layout.root + "/var/opt/nbtpm/status"; }
+static std::string statusFile() { return layout.settingsRoot.file("status"); }
 static void lockManager() {
     int fd = open((ram() + ".lock").c_str(), O_RDWR | O_CREAT, 0600);
     struct flock lock; memset(&lock, 0, sizeof(lock)); lock.l_type = F_WRLCK; lock.l_whence = SEEK_SET;
@@ -55,9 +55,9 @@ static void rebootGate() { need(!exists(ram() + ".reboot"), "PM013", "Restart HM
 static std::string recoveryTicket() {
     policy(layout);
     std::string tx = reference(layout.state + "/pending"); Snapshot s = snapshot(layout, tx);
-    return shaBytes(tx + "\n" + read(layout.state + "/transactions/" + tx + "/snapshot") + read(layout.config));
+    return shaBytes(tx + "\n" + read(layout.state + "/transactions/" + tx + "/snapshot") + read(layout.configPath()));
 }
-static std::string mountMarker() { return layout.root + "/var/opt/nbtpm/volume-uncertain"; }
+static std::string mountMarker() { return layout.settingsRoot.file("volume-uncertain"); }
 struct ApplicationMount {
     void operator()(bool rw) const { remount(rw); }
     void confirmReadOnly() const {

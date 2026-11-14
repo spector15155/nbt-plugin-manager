@@ -2,12 +2,16 @@
 #ifndef NBTPM_ENGINE_HPP
 #define NBTPM_ENGINE_HPP
 #include "package.hpp"
+#include "settings.hpp"
 namespace npm {
 struct Layout {
-    std::string root, state, plugins, aa, config;
+    std::string root, state, plugins, aa;
+    mutable SettingsRoot settingsRoot;
     explicit Layout(const std::string& r = "") : root(r), state(r + "/fs/sda0/opt/nbtpm"),
         plugins(r + "/fs/sda0/opt/hmi/ID5/data/ro/Plugins"), aa(r + "/fs/sda0/opt/aa"),
-        config(r + "/var/opt/nbtpm/device.conf") {}
+        settingsRoot(r) {}
+    std::string settings() const { return settingsRoot.base(); }
+    std::string configPath() const { return settingsRoot.file("device.conf"); }
     std::string registry(const std::string& id) const { validId(id); return state + "/registry/" + id; }
     std::string history(const std::string& id) const { validId(id); return state + "/history/" + id; }
     std::vector<std::string> slots(const std::string& id) const {
@@ -33,12 +37,12 @@ inline std::string deviceFingerprint(const Layout& l) {
     return shaBytes(hashes);
 }
 inline std::string policy(const Layout& l) {
-    need(exists(l.config), "PM002", "Device profile missing; inventory only");
-    std::istringstream in(read(l.config)); std::string magic, fingerprint, local, extra;
+    need(exists(l.configPath()), "PM002", "Device profile missing; inventory only");
+    std::istringstream in(read(l.configPath())); std::string magic, fingerprint, local, extra;
     need(bool(in >> magic >> fingerprint >> local) && magic == "NBTPM-DEVICE-1" && hex(fingerprint) && !(in >> extra), "PM002", "Invalid device profile");
     need(local == "allow-local-packages", "PM007", "Local unsigned packages are disabled; review device profile first");
 #ifdef __QNX__
-    struct stat s = regular(l.config); need(s.st_uid == 0 && !(s.st_mode & 0022), "PM007", "Profile must be root-owned, not group/world writable");
+    struct stat s = regular(l.configPath()); need(s.st_uid == 0 && !(s.st_mode & 0022), "PM007", "Profile must be root-owned, not group/world writable");
 #endif
     need(deviceFingerprint(l) == fingerprint, "PM002", "Device firmware differs from approved profile"); return fingerprint;
 }
@@ -217,7 +221,7 @@ inline Plan plan(const Layout& l, const std::string& action, const std::string& 
     } else throw Error("PM005", "Unsupported operation");
     std::string source;
     if (action == "install") source = encode(incoming);
-    p.token = shaBytes(action + "\n" + arg + "\n" + firmware + "\n" + read(l.config) +
+    p.token = shaBytes(action + "\n" + arg + "\n" + firmware + "\n" + read(l.configPath()) +
                        imageHash(slots, slots.size()) + "\n" + source);
     return p;
 }

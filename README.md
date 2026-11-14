@@ -55,6 +55,7 @@ Factory plugins and `NpmManager` are protected. Install scripts, dependencies, s
 - [Lab workflow](docs/LAB.md): package format, profiles, and CLI.
 - [Safety](docs/SAFETY.md): safeguards, known gaps, and bench requirements.
 - [Recovery gate](docs/RECOVERY.md): independent one-shot lab gate, USB stop marker, and missing boot integration.
+- [Firmware review](docs/FIRMWARE_REVIEW.md): offline findings from the exported HU binaries and remaining startup blockers.
 - [Limitations](docs/LIMITATIONS.md): stable PM error codes and development tasks.
 
 See [LICENSE.md](LICENSE.md) and [NOTICE.md](NOTICE.md) for license and attribution.

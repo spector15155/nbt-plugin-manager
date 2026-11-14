@@ -28,6 +28,7 @@ struct Runner { void** vptr; } runner;
 void* runnerVtable[5];
 bool polling = false;
 bool failed = false;
+npm::SettingsRoot settings;
 void callbackFailed() throw() {
     polling = false; failed = true;
     // Do not call the BMW framework again from an exception handler.
@@ -37,7 +38,8 @@ void noop(void*) {}
 void message(const char* s) { if (app) app->updateModel(13, s); }
 bool launch(const char* action, const char* extra = NULL) {
     if (child > 0) { message("An operation is still running"); return false; }
-    int fd = open("/var/opt/nbtpm/manager.log", O_WRONLY | O_CREAT | O_APPEND, 0600);
+    std::string log = settings.file("manager.log");
+    int fd = open(log.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
     if (fd < 0) { message("PM010: create /var/opt/nbtpm during bootstrap"); return false; }
     posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, fd, 1); posix_spawn_file_actions_adddup2(&fa, fd, 2);
@@ -56,7 +58,8 @@ void poll(void*) try {
             child = 0;
             if (!WIFEXITED(status)) message("PM011: helper interrupted; check recovery / reboot");
             else {
-                FILE* f = fopen("/var/opt/nbtpm/status", "r");
+                std::string statusPath = settings.file("status");
+                FILE* f = fopen(statusPath.c_str(), "r");
                 if (f) {
                     char line[1024];
                     for (unsigned model = 11; model <= 13; ++model) {

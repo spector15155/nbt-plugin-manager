@@ -190,5 +190,13 @@
     "enforcement": "Lab-only nbtpm-boot-guard pins firmware/manifest/library hashes, persists trial attempt before permission, and quarantines only NpmManager.manifest on the next attempt, USB stop or disable. Existing quarantine is preserved; manager lock and mount uncertainty handling apply. Empty target allowlist blocks target writes. Not installed or included in diagnostic ZIP.",
     "exit_criteria": "Prove execution before every HMI plugin scan, serialized loader/quarantine, independent dependencies, safe stock-HMI fallback, actual manifest exclusion, mount state and power-loss durability on bench hardware before adding profiles. No general package rollback or automatic success acceptance yet.",
     "validation": "tests/test_boot_guard.py; QNX ARM cross compilation; real boot ordering and power-loss tests outstanding"
+  },
+  {
+    "id": "PM025",
+    "title": "Native settings-root alias support requires target qualification",
+    "status": "partial",
+    "enforcement": "SettingsRoot accepts a real /var directory or the exact owned /var -> /fs/sda1 alias. Actual I/O uses the no-symlink physical path. It checks volume/state ownership and permissions and pins alias, volume and private-state directory identities for the operation. Profile, HMI arm/latch, helper status/logs, mount marker and recovery guard share the resolver. The general path() guard still rejects all symlinks. The target firmware allowlist remains empty.",
+    "exit_criteria": "Validate the resolver, ownership, state persistence and failure behavior on supported QNX firmware before permitting HMI startup. Existing path-check/open races against privileged actors are not solved by identity checks.",
+    "validation": "tests/test_settings.py (9 cases); test_system_var_alias_supports_profile_install_and_persistent_hmi_latch; test_system_var_alias_supports_mount_uncertainty_and_recovery; test_system_var_alias_trial_and_quarantine_use_physical_state; QNX ARM cross compilation; target execution remains unqualified"
   }
 ]

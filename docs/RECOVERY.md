@@ -46,3 +46,7 @@ The guard cannot repair a nonbooting OS, damaged storage, resource starvation th
 `python3 tests/test_boot_guard.py` compiles a host executable and uses temporary filesystem trees. Host builds require an explicit `--root TEST_DIRECTORY`; the target has no root override. The tests never mount, reboot, run vehicle software or open a network connection.
 
 These checks establish state transitions and file handling in fixtures, not hardware safety or boot ordering.
+
+## Native settings paths
+
+The native guard, engine and HMI shim share `SettingsRoot` from `src/settings.hpp`. It supports a real `/var` or the exact owned `/var -> /fs/sda1` system alias, then uses the physical `.../opt/nbtpm` path. It refuses other targets, nested links, untrusted ownership/permissions and changed alias/volume/private-directory identities. The general package path guard is unchanged. Host tests exercise the one-shot trial and manifest quarantine through the alias. Target behavior, path-check/open races and before-HMI boot ordering remain unqualified. These changes do not install a boot hook or approve any firmware.

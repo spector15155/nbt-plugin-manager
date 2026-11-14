@@ -1,6 +1,6 @@
 # Safety
 
-The project has not been validated on a real HU. Use diagnostics only on a working unit without a proven recovery path. Legacy bootstrap archives are unsupported.
+Native HMI execution and independent recovery have not been validated on a real HU. Android delivery and read-only collection have one-device evidence; see [FIRMWARE_REVIEW.md](FIRMWARE_REVIEW.md). Use diagnostics only on a working unit without a proven recovery path. Legacy bootstrap archives are unsupported.
 
 ## Current safeguards
 

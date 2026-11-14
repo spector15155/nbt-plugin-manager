@@ -29,3 +29,5 @@ Other commands are rejected. `readonly` fails if the mount flags cannot be read 
 If paths or runtime libraries are missing, stop and report the error. Do not replace system libraries or remount volumes to make diagnostics work.
 
 For source builds, see the project README. For deployment limits, see [SAFETY.md](SAFETY.md).
+
+Status reads use the native `SettingsRoot` resolver. A real `/var` directory or the exact owned `/var -> /fs/sda1` alias is supported. Other aliases, nested links and untrusted/replaced state directories fail with PM025/PM003 instead of being reported absent. The printed marker labels stay under `/var/opt/nbtpm`; file access uses the checked physical path. No directories or markers are created by status collection.
