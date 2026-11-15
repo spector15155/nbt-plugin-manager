@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "engine.hpp"
 #include "writable.hpp"
+#include "volume.hpp"
 #if !defined(NBTPM_HOST) && !defined(NBTPM_LAB)
 #error The mutating manager is lab-only. Build nbtpm-inspect for diagnostics.
 #endif
@@ -59,8 +60,11 @@ static std::string recoveryTicket() {
 }
 static std::string mountMarker() { return layout.settingsRoot.file("volume-uncertain"); }
 struct ApplicationMount {
-    void operator()(bool rw) const { remount(rw); }
+    void operator()(bool rw) const {
+        remount(rw); confirmApplicationVolume(layout.root + "/fs/sda0", !rw);
+    }
     void confirmReadOnly() const {
+        confirmApplicationVolume(layout.root + "/fs/sda0", true);
         need(unlink(mountMarker().c_str()) == 0, "PM010", "Cannot clear mount uncertainty marker"); sync();
     }
 };

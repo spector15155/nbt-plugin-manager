@@ -75,9 +75,9 @@
     "id": "PM010",
     "title": "Target paths, permissions and remount must be tested on HU",
     "status": "enforced",
-    "enforcement": "I/O failures abort; RO attempted even after RW mount fails; both primary and RO errors reported. Persistent volume-uncertain marker blocks mutations/recovery until successful RO or independent verification; HMI restart does not clear it.",
+    "enforcement": "Native engine and boot guard query statvfs after RW/RO remount commands and recheck ST_RDONLY before removing volume-uncertain. Failed flag queries, wrong modes and confirmation errors keep mutations blocked; primary errors are preserved when RO verification also fails. Android bootstrap remount acknowledgements remain a separate, weaker observation.",
     "exit_criteria": "Validate RO/RW transitions, SDK crypto/runtime availability and write/fsync failure handling on a bench HU.",
-    "validation": "QNX cross compilation; test_mount_and_hmi_exception_boundaries (27 remount combinations); test_mount_uncertainty_blocks_mutations_even_after_ram_gate_is_gone; hardware verification outstanding"
+    "validation": "QNX cross compilation; test_mount_and_hmi_exception_boundaries (27 remount plus 18 confirmation-failure combinations); tests/test_volume_mode.py; readonly/writable query-failure integration tests in manager and boot guard; hardware mount/durability verification outstanding"
   },
   {
     "id": "PM011",
@@ -171,9 +171,9 @@
     "id": "PM022",
     "title": "HMI lab startup is one-shot, not production autostart",
     "status": "enforced",
-    "enforcement": "An approved compiled profile and a private matching arm file <=60s old are required. Persistent O_EXCL attempt latch is written and synced before BMW code; kill flag denies startup. No automatic rearming.",
+    "enforcement": "Approved compiled firmware, a private <=60s HMI arm and a private boot-attempt checkpoint matching its fingerprint/time are required. Negative/out-of-range epochs, hardlinked or malformed state and kill/attempt latches deny startup. Boot guard writes and syncs the checkpoint before publishing the HMI arm. HMI persists its own O_EXCL attempt before BMW calls. No automatic rearming; the target allowlist remains empty.",
     "exit_criteria": "Bench failure injection at constructor/init/loader, independent recovery validation and evidence-backed startup policy. A create() gate cannot prevent earlier dynamic-loader faults.",
-    "validation": "test_hmi_unreviewed_profile_cannot_start; test_hmi_arm_is_consumed_and_attempt_persists; test_hmi_expiry_future_clock_and_kill_flag; test_hmi_arm_permissions_and_fingerprint"
+    "validation": "test_hmi_unreviewed_profile_cannot_start; test_hmi_arm_requires_matching_private_boot_checkpoint; test_hmi_rejects_hardlinked_arm_and_invalid_epoch; test_gate_hands_private_expiring_arm_to_real_hmi_guard_once; test_failed_hmi_arm_write_never_reports_permission_and_keeps_attempt; existing expiry, permission and fingerprint tests"
   },
   {
     "id": "PM023",
@@ -187,9 +187,9 @@
     "id": "PM024",
     "title": "Independent one-shot recovery gate has no qualified boot integration",
     "status": "partial",
-    "enforcement": "Lab-only nbtpm-boot-guard pins firmware/manifest/library hashes, persists trial attempt before permission, and quarantines only NpmManager.manifest on the next attempt, USB stop or disable. Existing quarantine is preserved; manager lock and mount uncertainty handling apply. Empty target allowlist blocks target writes. Not installed or included in diagnostic ZIP.",
+    "enforcement": "Lab-only statically linked ARM boot guard has no PT_DYNAMIC/PT_INTERP; build-time ELF checks enforce this. It pins firmware/manifest/library hashes, persists the trial before permission, and quarantines only NpmManager.manifest after a previous attempt, USB stop or disable. Native mount-flag queries must confirm RO before uncertainty is cleared. Empty target allowlist blocks writes. No verified pre-HMI caller is installed; guard remains outside the diagnostic ZIP. After validating the candidate, gate syncs a private fingerprint/time boot-attempt checkpoint, then creates the matching HMI arm. It starts no HMI process and overwrites no existing arm.",
     "exit_criteria": "Prove execution before every HMI plugin scan, serialized loader/quarantine, independent dependencies, safe stock-HMI fallback, actual manifest exclusion, mount state and power-loss durability on bench hardware before adding profiles. No general package rollback or automatic success acceptance yet.",
-    "validation": "tests/test_boot_guard.py; QNX ARM cross compilation; real boot ordering and power-loss tests outstanding"
+    "validation": "tests/test_boot_guard.py; tests/test_guard_binary.py; QNX ARM static build and ELF dependency check; real startup ordering, SDK execution and power-loss behavior remain unverified"
   },
   {
     "id": "PM025",
@@ -198,5 +198,13 @@
     "enforcement": "SettingsRoot accepts a real /var directory or the exact owned /var -> /fs/sda1 alias. Actual I/O uses the no-symlink physical path. It checks volume/state ownership and permissions and pins alias, volume and private-state directory identities for the operation. Profile, HMI arm/latch, helper status/logs, mount marker and recovery guard share the resolver. The general path() guard still rejects all symlinks. The target firmware allowlist remains empty.",
     "exit_criteria": "Validate the resolver, ownership, state persistence and failure behavior on supported QNX firmware before permitting HMI startup. Existing path-check/open races against privileged actors are not solved by identity checks.",
     "validation": "tests/test_settings.py (9 cases); test_system_var_alias_supports_profile_install_and_persistent_hmi_latch; test_system_var_alias_supports_mount_uncertainty_and_recovery; test_system_var_alias_trial_and_quarantine_use_physical_state; QNX ARM cross compilation; target execution remains unqualified"
+  },
+  {
+    "id": "PM026",
+    "title": "Manual PluginApp startup has no qualified transport client",
+    "status": "partial",
+    "enforcement": "The manifest specifies autoStart=no. Static review identifies HMIControl CF/C32 and big-endian UInt16. A fixed NpmManager/RO payload codec and correlated final-reply parser have host tests. A separate pinned discovery process subscribes only to three DSI attributes, with a process timeout and bounded registry decoding. Android runs it only on explicit action using verified private RAM staging; unknown completion prevents cleanup/retry. No load-request sender is exposed. Startup reports do not approve firmware; the native approval list remains empty.",
+    "exit_criteria": "Qualify the command path, current communication-readiness semantics and permission to invoke the loader. Verify the complete MOST send/reply marshalling before implementing a fixed NpmManager/RO sender with bounded lifetime, correlated replies, fresh service discovery per connection, no retry or replay after uncertainty, and no arbitrary inputs. Qualify library absence before the request, native UI startup, and a subsequent boot without reactivation before allowing a manual trial profile.",
+    "validation": "docs/STOCK_PLUGIN_LOADER.md; tests/test_startup_review.py; tests/test_manual_protocol.py; QNX ARM discovery build; Android tests/test_transport_probe.py, tests/test_transport_probe_asset.py and tests/test_transport_ram_scripts.py. HU log 20261115-085428 confirms subscribe-only discovery and cleanup with pinned probe 6df61c64eff0da75aa46e798b8662abae027f8f27f1cd82586df2e103aea184f, raw comm=1 and one HMIControl candidate. Actual frame retained as a parser fixture. Command transport, native startup and recovery remain unqualified."
   }
 ]

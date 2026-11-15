@@ -35,3 +35,4 @@ Generated with `python tools/limitations.py`. Edit the JSON source, then regener
 | PM023 | File metadata support is limited to mode, UID and GID | partial |
 | PM024 | Independent one-shot recovery gate has no qualified boot integration | partial |
 | PM025 | Native settings-root alias support requires target qualification | partial |
+| PM026 | Manual PluginApp startup has no qualified transport client | partial |

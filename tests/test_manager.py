@@ -312,6 +312,8 @@ class ManagerTests(unittest.TestCase):
         arm = base / "hmi-arm"
         arm.write_text(f"NBTPM-HMI-1 {self.firmware} 100\n")
         arm.chmod(0o600)
+        checkpoint = base / "boot-attempt"
+        checkpoint.write_text(f"NBTPM-BOOT-ATTEMPT-1 {self.firmware} 100\n");checkpoint.chmod(0o600)
         self.assertEqual(self.run_driver("guard", "reviewed", "100").stdout.strip(), "allowed")
         self.assertFalse(arm.exists())
         self.assertEqual((base / "hmi-attempt").read_text(), self.firmware + "\n")
@@ -341,6 +343,37 @@ class ManagerTests(unittest.TestCase):
                         fault_env={"NBTPM_FAIL": "rename", "NBTPM_FAIL_PATH": "/new-", "NBTPM_FAIL_NTH": "2"})
         self.assertEqual(before, self.contents())
         self.assertFalse((self.state / "pending").exists())
+
+    def volume_probe_failure(self, kind, nth="1"):
+        result = subprocess.run([str(self.cli), "--root", str(self.root), "apply", "install", str(self.pkg), self.plan("install", self.pkg)],
+                                text=True, capture_output=True, env={**os.environ, "NBTPM_FAIL": kind, "NBTPM_FAIL_NTH": nth})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("PM010", result.stderr)
+        marker = self.config.parent / "volume-uncertain"
+        if kind.startswith("readonly"):
+            self.assertIn("READ-ONLY RESTORE FAILED", result.stderr)
+            self.assertTrue(marker.exists())
+            blocked = subprocess.run([str(self.cli), "--root", str(self.root), "recover", "invalid"], text=True, capture_output=True)
+            self.assertEqual(blocked.returncode, 1)
+            self.assertIn("volume state uncertain", blocked.stderr)
+        else:
+            self.assertFalse(marker.exists())  # RO was confirmed despite initial RW failure.
+            self.assertFalse((self.plugins / "NpmDemo").exists())
+
+    def test_writable_mode_query_failure_blocks_mutation(self):
+        self.volume_probe_failure("writable-query")
+
+    def test_still_readonly_volume_blocks_mutation(self):
+        self.volume_probe_failure("writable-readonly")
+
+    def test_readonly_mode_query_failure_keeps_uncertainty(self):
+        self.volume_probe_failure("readonly-query")
+
+    def test_still_writable_volume_keeps_uncertainty(self):
+        self.volume_probe_failure("readonly-writable")
+
+    def test_final_readonly_recheck_failure_keeps_uncertainty(self):
+        self.volume_probe_failure("readonly-query", "2")
 
     def test_recovery_failures_and_interruption_are_retryable(self):
         self.act("install", self.pkg)
@@ -547,6 +580,8 @@ class ManagerTests(unittest.TestCase):
         arm = self.config.parent / "hmi-arm"
         arm.write_text(f"NBTPM-HMI-1 {self.firmware} {issued}\n")
         arm.chmod(0o600)
+        checkpoint = self.config.parent / "boot-attempt"
+        checkpoint.write_text(f"NBTPM-BOOT-ATTEMPT-1 {self.firmware} {issued}\n");checkpoint.chmod(0o600)
         return arm
 
     def test_hmi_unreviewed_profile_cannot_start(self):
@@ -579,6 +614,28 @@ class ManagerTests(unittest.TestCase):
         arm.chmod(0o600)
         arm.write_text(f"NBTPM-HMI-1 {'a'*64} 1000\n")
         self.assertEqual(self.run_driver("guard", "reviewed", 1001).stdout.strip(), "denied")
+
+    def test_hmi_arm_requires_matching_private_boot_checkpoint(self):
+        self.arm()
+        checkpoint = self.config.parent / "boot-attempt"
+        checkpoint.unlink()
+        self.assertEqual(self.run_driver("guard", "reviewed", 1001).stdout.strip(), "denied")
+        for content in (f"NBTPM-BOOT-ATTEMPT-1 {self.firmware} 999\n", f"NBTPM-BOOT-ATTEMPT-1 {'a'*64} 1000\n", "corrupt checkpoint\n"):
+            checkpoint.write_text(content);checkpoint.chmod(0o600)
+            self.assertEqual(self.run_driver("guard", "reviewed", 1001).stdout.strip(), "denied")
+        self.arm();checkpoint.chmod(0o644)
+        self.assertEqual(self.run_driver("guard", "reviewed", 1001).stdout.strip(), "denied")
+        self.assertFalse((self.config.parent / "hmi-attempt").exists())
+
+    def test_hmi_rejects_hardlinked_arm_and_invalid_epoch(self):
+        arm = self.arm()
+        alias = self.config.parent / "extra-arm-link"
+        os.link(arm, alias)
+        self.assertEqual(self.run_driver("guard", "reviewed", 1001).stdout.strip(), "denied")
+        alias.unlink()
+        for issued in (-1, 0, 2147483648):
+            arm.write_text(f"NBTPM-HMI-1 {self.firmware} {issued}\n")
+            self.assertEqual(self.run_driver("guard", "reviewed", 1001).stdout.strip(), "denied")
 
     def test_inspector_has_no_mutating_commands_or_file_changes(self):
         def tree(): return {str(p.relative_to(self.root)): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}

@@ -12,14 +12,23 @@ inline bool acquire(const npm::Layout& l, bool reviewedProfile, long now) {
     if (npm::exists(base + "hmi-disabled") || npm::exists(base + "hmi-attempt")) return false;
     std::string arm = base + "hmi-arm";
     npm::path(arm); struct stat st = npm::regular(arm, 256);
-    if (st.st_uid != geteuid() || (st.st_mode & 0077)) return false;
+    if (st.st_uid != geteuid() || (st.st_mode & 0077) || st.st_nlink != 1) return false;
     std::istringstream in(npm::read(arm, 256));
     std::string magic, fingerprint, extra; long issued;
     if (!(in >> magic >> fingerprint >> issued) || (in >> extra) || magic != "NBTPM-HMI-1" ||
-        now < issued || now - issued > 60 || fingerprint != npm::deviceFingerprint(l)) return false;
-    npm::writeNew(base + "hmi-attempt", fingerprint + "\n"); // O_EXCL; failure denies startup
+        issued <= 0 || issued > 2147483647L || now < issued || now - issued > 60) return false;
+    const std::string checkpoint = base + "boot-attempt";
+    if (!npm::exists(checkpoint)) return false;
+    npm::path(checkpoint); struct stat checked = npm::regular(checkpoint, 256);
+    if (checked.st_uid != geteuid() || (checked.st_mode & 0077) || checked.st_nlink != 1) return false;
+    std::istringstream boot(npm::read(checkpoint, 256));
+    std::string bootMagic, bootFingerprint; long bootIssued;
+    if (!(boot >> bootMagic >> bootFingerprint >> bootIssued) || (boot >> extra) ||
+        bootMagic != "NBTPM-BOOT-ATTEMPT-1" || bootFingerprint != fingerprint || bootIssued != issued ||
+        fingerprint != npm::deviceFingerprint(l)) return false;
+    npm::writeNew(l.settingsRoot.file("hmi-attempt"), fingerprint + "\n"); // Recheck pinned root; O_EXCL, failure denies startup.
     sync();
-    if (unlink(arm.c_str()) != 0) return false;
+    if (unlink(l.settingsRoot.file("hmi-arm").c_str()) != 0) return false;
     sync();
     return true;
 }

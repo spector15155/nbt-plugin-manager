@@ -15,7 +15,7 @@ try {
     if ($LabBuild) {
         & python tools/resources.py
         if ($LASTEXITCODE -ne 0) { throw 'Resource build failed' }
-        $outputs += @('build/lab/nbtpm','build/lab/NpmManager/libNpmManager.so','build/lab/nbtpm-boot-guard')
+        $outputs += @('build/lab/nbtpm','build/lab/NpmManager/libNpmManager.so','build/lab/nbtpm-boot-guard','build/lab/nbtpm-recovery-probe')
     }
     & "$env:QNX_HOST/usr/bin/make.exe" @outputs
     if ($LASTEXITCODE -ne 0) { throw 'QNX build failed' }
@@ -25,6 +25,12 @@ try {
         if ($bytes.Length -lt 52 -or $bytes[0] -ne 127 -or [Text.Encoding]::ASCII.GetString($bytes,1,3) -ne 'ELF' -or
             $bytes[4] -ne 1 -or $bytes[5] -ne 1 -or [BitConverter]::ToUInt16($bytes,16) -ne $kind -or
             [BitConverter]::ToUInt16($bytes,18) -ne 40) { throw "Invalid target ELF: $file" }
+    }
+    if ($LabBuild) {
+        & python tools/check_guard_binary.py build/lab/nbtpm-boot-guard
+        if ($LASTEXITCODE -ne 0) { throw 'Guard still requires shared libraries or has an invalid ELF layout' }
+        & python tools/check_guard_binary.py build/lab/nbtpm-recovery-probe
+        if ($LASTEXITCODE -ne 0) { throw 'Recovery probe must be a static ARM executable' }
     }
     & python tools/bundle.py
     if ($LASTEXITCODE -ne 0) { throw 'Bundle verification failed' }

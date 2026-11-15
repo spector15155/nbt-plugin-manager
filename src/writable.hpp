@@ -9,14 +9,13 @@ template<class Mount, class Operation> void withWritable(Mount mount, Operation 
     try { mount(true); operation(); }
     catch (const std::exception& e) { primary = e.what(); }
     catch (...) { primary = "Unknown mutation/remount exception"; }
-    try { mount(false); }
+    try { mount(false); mount.confirmReadOnly(); }
     catch (const std::exception& e) {
         throw Error("PM010", (primary.empty() ? "Operation finished" : primary) +
                     "; READ-ONLY RESTORE FAILED: " + e.what() + "; mutations remain blocked");
     }
     catch (...) { throw Error("PM010", primary + "; READ-ONLY RESTORE FAILED: unknown exception; mutations remain blocked"); }
-    // Let the caller distinguish confirmed RO from an uncertain mount state even on failure.
-    mount.confirmReadOnly();
+    // Read-only confirmation is part of restoration, including when the operation already failed.
     if (!primary.empty()) throw Error("PM010", primary);
 }
 }

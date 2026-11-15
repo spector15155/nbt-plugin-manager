@@ -24,8 +24,9 @@ struct MountState { int rw, ro, operation; bool marker; std::string calls; };
 static void fail(int mode, const char* text) { if (mode == 1) throw npm::Error("PM010", text); if (mode == 2) throw 42; }
 struct FakeMount {
     MountState* s;
+    int confirmation;
     void operator()(bool rw) const { s->calls += rw ? "W" : "R"; fail(rw ? s->rw : s->ro, rw ? "rw failed" : "ro failed"); }
-    void confirmReadOnly() const { s->marker = false; s->calls += "C"; }
+    void confirmReadOnly() const { fail(confirmation, "confirmation failed"); s->marker = false; s->calls += "C"; }
 };
 struct FakeOperation {
     MountState* s;
@@ -33,7 +34,7 @@ struct FakeOperation {
 };
 int main() {
     for (int rw = 0; rw < 3; ++rw) for (int ro = 0; ro < 3; ++ro) for (int op = 0; op < 3; ++op) {
-        MountState s = { rw, ro, op, true, "" }; FakeMount mount = { &s }; FakeOperation operation = { &s };
+        MountState s = { rw, ro, op, true, "" }; FakeMount mount = { &s, 0 }; FakeOperation operation = { &s };
         bool caught = false; std::string error;
         try { npm::withWritable(mount, operation); } catch (const std::exception& e) { caught = true; error = e.what(); }
         assert(caught == (rw != 0 || ro != 0 || op != 0));
@@ -42,6 +43,18 @@ int main() {
         if (ro) assert(error.find("READ-ONLY RESTORE FAILED") != std::string::npos);
         if (rw == 1) assert(error.find("rw failed") != std::string::npos);
         if (!rw && op == 1) assert(error.find("operation failed") != std::string::npos);
+    }
+    for (int rw = 0; rw < 3; ++rw) for (int op = 0; op < 3; ++op) for (int verify = 1; verify < 3; ++verify) {
+        MountState s = { rw, 0, op, true, "" }; FakeMount mount = { &s, verify }; FakeOperation operation = { &s };
+        bool caught = false;
+        try { npm::withWritable(mount, operation); }
+        catch (const std::exception& e) {
+            caught = true; std::string error = e.what();
+            assert(error.find("READ-ONLY RESTORE FAILED") != std::string::npos);
+            if (rw == 1) assert(error.find("rw failed") != std::string::npos);
+            if (!rw && op == 1) assert(error.find("operation failed") != std::string::npos);
+        }
+        assert(caught && s.marker && s.calls == (rw ? "WR" : "WOR"));
     }
     bmw::IDispatcher d; bmw::Bundle b; bmw::Parcel parcel;
     bmw::PluginApp self(d, bmw::BasicString<char>("test"), 1, 0, bmw::RHMI_INTERFACE_VERSION_1, b, b);

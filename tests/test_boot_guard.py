@@ -4,9 +4,20 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+HANDOFF_DRIVER = r'''
+#include "hmi/start_guard.hpp"
+int main(int argc,char**argv) {
+    try {
+        npm::need(argc==2,"TEST","root required");npm::Layout layout(argv[1]);
+        if(npmApprovedHmiProfile(npm::deviceFingerprint(layout)))return 2;
+        return npmguard::acquire(layout,true,(long)time(NULL)) ? 0 : 1;
+    }catch(const std::exception&e){fprintf(stderr,"%s",e.what());return 1;}
+}
+'''
 
 
 class BootGuardTests(unittest.TestCase):
@@ -16,6 +27,11 @@ class BootGuardTests(unittest.TestCase):
         cls.binary = Path(cls.build.name) / "guard"
         subprocess.run(["g++", "-std=c++11", "-Wno-deprecated-declarations", "-DNBTPM_HOST",
                         str(ROOT / "src/boot_guard.cpp"), "-lcrypto", "-o", str(cls.binary)], check=True)
+        source = Path(cls.build.name) / "handoff.cpp"
+        source.write_text(HANDOFF_DRIVER)
+        cls.hmi_guard = Path(cls.build.name) / "hmi-guard"
+        subprocess.run(["g++", "-std=gnu++98", "-Wno-deprecated-declarations", "-I", str(ROOT),
+                        str(source), "-lcrypto", "-o", str(cls.hmi_guard)], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -55,6 +71,40 @@ class BootGuardTests(unittest.TestCase):
         self.assertTrue(self.manifest.exists())
         self.assertFalse((self.base / "boot-attempt").exists())
 
+    def test_gate_hands_private_expiring_arm_to_real_hmi_guard_once(self):
+        self.run_guard("arm")
+        self.assertFalse((self.base / "hmi-arm").exists())
+        self.run_guard("gate")
+        arm = self.base / "hmi-arm"
+        fields = arm.read_text().split()
+        self.assertEqual(fields[0], "NBTPM-HMI-1")
+        self.assertEqual(len(fields[1]), 64)
+        self.assertLessEqual(abs(int(fields[2]) - int(time.time())), 60)
+        self.assertEqual(arm.stat().st_mode & 0o777, 0o600)
+        # Test-only explicit reviewed=true. The actual compiled firmware allowlist remains empty.
+        result = subprocess.run([str(self.hmi_guard), str(self.root)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(arm.exists())
+        self.assertEqual((self.base / "hmi-attempt").read_text(), fields[1] + "\n")
+        self.assertEqual(subprocess.run([str(self.hmi_guard), str(self.root)]).returncode, 1)
+        self.run_guard("gate", 20)
+
+    def test_failed_hmi_arm_write_never_reports_permission_and_keeps_attempt(self):
+        self.run_guard("arm")
+        self.run_guard("gate", 30, NBTPM_FAIL="write", NBTPM_FAIL_PATH="hmi-arm")
+        self.assertTrue((self.base / "boot-attempt").exists())
+        result = subprocess.run([str(self.hmi_guard), str(self.root)], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.run_guard("gate", 30)
+
+    def test_existing_hmi_arm_is_not_overwritten(self):
+        self.run_guard("arm")
+        arm = self.base / "hmi-arm"
+        arm.write_text("preserve this evidence\n");arm.chmod(0o600)
+        self.run_guard("gate", 30)
+        self.assertEqual(arm.read_text(), "preserve this evidence\n")
+        self.assertFalse((self.base / "boot-attempt").exists())
+
     def test_system_var_alias_trial_and_quarantine_use_physical_state(self):
         target = self.root / "fs/sda1"
         (self.root / "var").rename(target)
@@ -63,6 +113,9 @@ class BootGuardTests(unittest.TestCase):
         self.run_guard("arm")
         self.assertIn("TRIAL_ALLOWED", self.run_guard("gate"))
         self.assertTrue((self.base / "boot-attempt").exists())
+        handoff = subprocess.run([str(self.hmi_guard), str(self.root)], capture_output=True, text=True)
+        self.assertEqual(handoff.returncode, 0, handoff.stderr)
+        self.assertTrue((self.base / "hmi-attempt").exists())
         self.run_guard("gate", 20)
         self.assertFalse(self.manifest.exists())
         self.assertTrue((self.base / "hmi-disabled").exists())
@@ -133,6 +186,19 @@ class BootGuardTests(unittest.TestCase):
         self.run_guard("arm", 30)
         self.run_guard("disable", 30)
         self.assertTrue(self.manifest.exists())
+
+    def test_failed_readonly_confirmation_never_allows_followup_gate(self):
+        self.run_guard("disable", 30, NBTPM_FAIL="readonly-query")
+        self.assertTrue((self.base / "hmi-disabled").exists())
+        self.assertTrue((self.base / "volume-uncertain").exists())
+        self.assertTrue(self.saved.exists())
+        self.run_guard("gate", 30)
+
+    def test_writable_mode_failure_preserves_manifest_and_disable_flag(self):
+        self.run_guard("disable", 30, NBTPM_FAIL="writable-readonly")
+        self.assertTrue(self.manifest.exists())
+        self.assertTrue((self.base / "hmi-disabled").exists())
+        self.assertFalse((self.base / "volume-uncertain").exists())
 
     def test_shared_manager_lock_prevents_quarantine(self):
         import fcntl

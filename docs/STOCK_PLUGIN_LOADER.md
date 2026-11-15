@@ -1,0 +1,150 @@
+# Stock plugin loader review
+
+The downloaded firmware already checks several plugin errors. These checks are useful, but do not establish crash isolation or automatic recovery.
+
+Inputs: `nbt-firmware-review-20261114-170145.zip` and `nbt-startup-review-20261115-071617.zip`, collected from the user's HU. `HmiMain3D` SHA-256: `fe770d1957fdfcd250d1f8cf7fba0e9a7c25e8c053e59f04f3274055fedda935`. Findings apply to these binaries only. Review used QNX ARM objdump locally; no firmware or plugin was executed.
+
+## Confirmed control flow
+
+Addresses below are ELF virtual addresses, not live ASLR addresses. Function names are inferred from referenced strings unless exported.
+
+| Path | Evidence | Handling |
+| --- | --- | --- |
+| Manifest parsing, `0x024f5340` | XML load failure, missing `<plugin>`, empty name, missing UI description or library field | Logs the error and returns failure. This does not prove the XML parser handles every malformed input. |
+| Optional permission callback, `0x024f5658` | Calls a supplied callback and checks its Boolean result; false leads to `Error: Plugin is not allowed` | A policy hook exists. This alone proves neither signatures nor a persistent crash blacklist. |
+| Dynamic library load, `0x024f5db4` | Checks `DynamicLibrary::isLoaded()`, then the result of `DynamicLibrary::load()` | Load failure produces `Error: Unable to load dynamic link library` and returns failure. `libCoreFramework.A.so` implements the wrapper at `0x132d8` as a direct `dlopen` call with flags `0x202`, followed by a null-handle check. |
+| Entry lookup, `0x024f5ed8` | Looks up `pluginAppInfo`; checks the result and words at offsets 16 and 20 | Missing entry or null create/destroy pointers produce an error and return failure. The inspected sequence does not validate arbitrary pointer targets or the complete plugin ABI. |
+| Factory call, `0x024f3ce4` | Calls the entry's create pointer in the HMI process; checks the returned object for null | Null instance follows an error path. The plugin executes before this result can be checked. |
+| Start, `0x024f3a04` | Calls the instance's virtual start method; checks its Boolean result | False produces `ManagedPluginApp: start failed`, restores the managed state and returns false. |
+| `bmw::PluginApp::init()`, library address `0x5094` | Direct virtual call to `onInit()` at vtable offset 88 | No local timeout, signal boundary or process isolation surrounds this call. |
+
+The reviewed loader cleanup paths call `__cxa_end_cleanup`; these are unwind cleanup paths, not evidence of catching and safely ignoring every C++ exception.
+
+## What remains unproven
+
+- A valid ELF with non-null entry pointers can still crash, corrupt memory, block a thread or fail in a library constructor. A successful load or start return cannot certify its later behavior.
+- No persistent per-plugin crash counter, quarantine decision before the next scan, automatic rollback, or surviving SSH recovery path has been established in the reviewed path.
+- Signal imports alone do not prove protection: two `_setjmp` sites are in PNG read/write paths. The located `sigaction` site installs signal 17 (QNX `SIGUSR2`), not a demonstrated plugin `SIGSEGV` boundary.
+- The first archive contains three files, not the whole HU. The November 15 archive adds `libhmiplugin.so` and `starter.cfg`; findings are below. The `DynamicLibrary` wrapper was located in `libCoreFramework.A.so` and inspected. This report does not claim that recovery is absent everywhere on the HU.
+
+## Stock supervision follow-up (2026-11-14)
+
+The HU does have stock supervision. In this exact `HmiMain3D`, exported `CSvcPlatformDSI::onWatchdogTimer()` occupies `0x024d8650..0x024d8800`. At `0x024d86f4` it calls the veneer at `0x025a0108`, whose literal target is `0x00211990`, the imported `bio_probe_beat`. The same binary imports `bio_probe_create` and contains `HBWATCHDOG2`, `SvcDSI watchdog`, probe-creation and heartbeat-failure messages. This confirms a heartbeat path; it does not identify a per-plugin crash blacklist or the supervisor's configured recovery policy on this HU.
+
+A broader string/symbol review also found camera video watchdogs and two kinds of quarantine. `CHmiStateTree` quarantine concerns state-tree node lifecycle; `CRemoteHmiIds` quarantine concerns UI containers waiting for disposal. The A4A blacklisting service concerns connected gadgets and Bluetooth/Wi-Fi identities. These are not evidence of native library crash quarantine.
+
+Public primary evidence agrees with stock supervision but does not establish selective native-plugin recovery:
+
+- [NBT-AAD issue 84](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/issues/84): a vehicle owner reports recurring resets during Android Auto autostart and watchdog activity against a media process. This concerns the daemon/media interaction, not a controlled native PluginApp crash test. It demonstrates that a reboot need not remove the triggering condition.
+- [NBT-AAD's boot guard](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/blob/main/milestone-7/rhmiapp/boot_guard.hpp) and the local `rhmiapp/nbt_aad_app.cpp` implement their own persistent autostart counter. This guards daemon autostart, not arbitrary failures during initial loading of `libNbtAad.so`.
+- [Legacy loader notes](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/blob/main/milestone-7/plugin/plugin_abi.hpp) describe compiler-string checks, required pointers and start/stop error states in `libhmiplugin.so`. They describe the separate `hmiplugins/*.xml` framework and a previously examined firmware; they are not fresh verification of this HU's PluginApp loader or a sandbox guarantee.
+- [QNX 6.5 dlopen documentation](https://www.qnx.com/developers/docs/6.5.0SP1.update/com.qnx.doc.neutrino_lib_ref/d/dlopen.html) specifies loading into the calling process. The inspected PluginApp factory and callbacks are direct calls in HMI, not a separate protected process per plugin.
+
+The three-file export did not contain the stock watchdog/supervisor executable, startup configuration or this HU's `libhmiplugin.so`. The November 15 export supplies the latter two; watchdog escalation and any startup fallback still require qualification. Do not deliberately provoke a failure on the sole HU.
+
+The manager should reuse stock supervision and add package-level records, rollback and selective disabling where the stock system does not provide it. Its present one-shot trial policy is a project lab restriction, not a BMW requirement or evidence of automatic fault detection.
+
+## Manual-start follow-up
+
+The generated manager manifest and Android bundled `manager.zip` already specify `<autoStart>no</autoStart>`. This flag must not be confused with the Android Auto daemon's separate autostart checkbox.
+
+In this HMI, `0x024f3710` parses `config/autoStart`, accepting `true` or `yes`. Manifest parsing stores the result at managed-object offset 108 (`0x024f565c`). The autostart loop at `0x024f1494` checks that byte at `0x024f14c0` and skips `0x024f1400` when it is zero. The latter routine calls library initialization (`0x024f1428`), instance creation (`0x024f143c`) and start (`0x024f144c`) in order. Thus the reviewed automatic-start path respects `no` before entering the library-load chain; it is not merely a request to hide the page.
+
+Another caller reaches the same start routine at `0x0025ff4c` through veneer `0x0060b338`. Its enclosing routine `0x0025f918..0x0026012c` references `CDevHMIControl.cpp`, `onPluginLoad_startResultAck`, `Loading plug-in`, `Starting plug-in` and `Plug-in loaded successfully`. It builds a `/Plugins/... .manifest` path, invokes the manager load path and starts the resulting managed object. This establishes a stock explicit load/start control path while HMI is running. Its transport, request schema, permissions and safe invocation from Android remain unqualified; the routine is not itself a shell command. It does not establish that clicking an iDrive menu entry can start an app whose autostart is off. Static branch review does not prove that no other subsystem can request an app, that startup requests are never restored, or that the actual loaded mapping remains absent until the manual action.
+
+A manual trial is a useful first target mode: verify that the library remains unmapped after ordinary boot, trigger exactly one explicit startup request without enabling persistent autostart, and qualify the next boot with no request replay. Keep the existing firmware/startup gates closed until that route is reviewed. Reboot alone cannot undo persistent file changes made by a plugin operation.
+
+### Request decoder findings
+
+These findings describe the same pinned HMI binary. They are not an approved command or a working sender.
+
+| Field | Evidence |
+| --- | --- |
+| Service | `CStbHMIControl` constructor at `0x024ad8b0` supplies FBlock `0xCF`. Its initialization registers `PluginLoad` as function `0xC32` at `0x024ac578..0x024ac584`. |
+| Operation | Decoder at `0x024a646c` accepts operation `6` (StartResultAck); operation `7` has a separate abort path. |
+| Arguments | Operation 6 reads a UInt16 sender handle, a tagged string of at most 255 characters, then a byte restricted to `0..1`. It checks the end of the message before dispatching. |
+| Plugin name | The tagged-string reader at `0x021a157c` supports tag `2` followed by NUL-terminated UTF-8. The intended client must fix the name to `NpmManager`. |
+| Location | The handler selects one of two plugin roots. The proposed store request uses location `0` (RO), matching the installed manager path. |
+| Reply | Proxy decoder at `0x022df650` accepts operation `0xD` (ResultAck), reads a UInt16 handle and a result byte, then checks the message end. The handler emits result `0` on success. |
+
+The first export only exposed an imported UInt16 reader. The follow-up below verifies its big-endian implementation. The live HMI address/instance, service discovery, DSI transport ABI and access policy still require qualification. Do not guess a destination or broadcast a load request. Existing Android SSH access does not establish permission to call this service.
+
+The next startup export includes fixed candidates for `libhmicom.so`, `libsys_dsi_colibry.cpp-ne.so.8` and `libimp_sys_most_base_nbt.so.11`, plus process and directory information. Missing files are reported rather than followed through arbitrary references. No request is sent by that export.
+
+An eventual sender must discover the exact service, allow only this plugin and location, correlate the reply handle, stop on network changes and distinguish a timeout from a confirmed refusal. It must not retry an uncertain request, replay it after reconnect/boot, change `autoStart`, or expose arbitrary FBlock/function/payload inputs. A success acknowledgement alone cannot establish UI health or recovery. Native construction remains blocked by the empty firmware approval list independently of this transport work.
+
+## Startup export follow-up (2026-11-15)
+
+The startup archive is complete (`archive_complete=true`), with four captured files and fourteen unavailable candidates. All exported hashes match its manifest. This checks internal integrity, not publisher authenticity. Missing optional candidates are not evidence of a damaged ZIP.
+
+| Captured file | SHA-256 |
+| --- | --- |
+| `libhmiplugin.so` | `970b90a02fc818ed1f061f3fd49d9d28e90cc1b5c7599627e9cdb52f20a89137` |
+| `libhmicom.so` | `6ca9f5c1bb4b975d032947510da1b1ab4fffc3baeb3ca13e4d7d808ab29de2e4` |
+| `libsys_dsi_colibry.cpp-ne.so.8` | `adec5e17c4f4f4826de2eeee2aa2f3c5bf27de7e8edc3e107b79fa2ca6a88c10` |
+| Redacted `starter.cfg` | `14e4dd9120f8afce52e126537df7a466161b01caeef04a7f69c9bcf9fa887cbe` |
+
+### Actual supervisor configuration
+
+The HMI process entry names `/opt/hmi/bin/zipped/HmiMain3D`, configures `-c=DSI,MOSTSubSystem`, and sets `OnTerminate=IGNORE_ALL`, `MaxProcessRestarts=0`, `FinalAction=IGNORE` and `Shutdown=IGNORE`. These are the configuration values, not a runtime test of the starter's policy interpreter. This entry cannot be cited as evidence that starter will relaunch HMI or quarantine a failed plugin. Other supervisors may still act.
+
+The process snapshot shows `/bin/watchdog5-omap -s smon=HBWATCHDOG2 -p v850channel=/dev/ipc/ipc26,v850cycle=8000`, matching the starter configuration. The binary was absent from the previous guessed paths; it was not collected from `/bin` in this archive. The `8000` argument is recorded without inferring a reset deadline or escalation policy from it.
+
+HMI's memory snapshot lists `libNbtAad.so`; no complete `libNpmManager.so` name was found. This is one bounded, non-atomic snapshot with shortened library names. It does not establish a boot guarantee or prove that the manager was never mapped.
+
+### Legacy plugin framework
+
+This exact `libhmiplugin.so` exports `PluginFramework::LibraryCheck::isValid` at `0x0001e6e0`. Its sixteen bytes decode to push, `mov r0,#1`, frame setup and return. It always returns true; it is not a signature or safety check. `DynamicLibraryPluginProxy::loadInternal` at `0x0001e3ec` calls that check before using library-load and entry-lookup results.
+
+`MakeUnusableCommand::run` at `0x00024b9c` waits for usage to finish, checks state, then invokes stop/unload. It operates on an existing proxy object; this is not evidence of a persistent blacklist that survives a crash or reboot. This is the legacy plugin framework, separate from the PluginApp manager under review.
+
+### DSI client boundary
+
+The collected DSI library has the expected connection, client, notification and stream symbols. `CDSIClient`'s constructor at `0x0002c714` initializes its channel at `+0x130`, TCP member at `+0x138` and IPC descriptor at `+0x140`. The library's `handleDataResponse` at `0x0002c2bc` dispatches through vtable offset `0x1c`. Its exported client vtable at `0x00048458` has size `0x28`: two ABI header words and eight function slots. A future adapter must preserve the header and exact table size; copying 32 slots from this export would read beyond the table. These static observations do not qualify a live client or every object size/callback contract.
+
+`libhmicom.so` still imports `readUInt16` and `writeUInt16`; it does not define them. Its dependencies include `libhmibase.so`, present in the directory inventory but not selected by APK 0.14.10. The inventory also identifies the actual MOST library as `libimp_sys_most_base_nbt.cpp-ne.so.17`, rather than the earlier `.so.11` candidate. APK 0.14.11 selects these exact files and the observed watchdog path. Request integer encoding, current MOST marshalling, live service discovery and permission checks remain pending; no manual load command has been sent.
+
+### Second export and subscription-only adapter
+
+`nbt-startup-review-20261115-073346.zip` supplies both missing libraries; its exported hashes match. `libhmibase.so` SHA-256 is `14d7681c9aa012d91c6ae5192c1dbbdb0b2c1f293f38382383d9ebe485503bfa`. `readUInt16` at `0x0003a77c` reads two bytes and combines `byte[0]<<8 | byte[1]`; `writeUInt16` at `0x0003a8ac` stores the high byte first. This establishes big-endian in the HMI payload, separately from the little-endian DSI envelope.
+
+The actual MOST library's SHA-256 is `63f534151854b50e9a8fd4cdd19f4d8837828d6c9a15ee9097dc97d609f3bc8f`. Its response decoder at `0x0012d984` identifies communication state, registry and device ID as attributes `C0000000`, `C0000001` and `C0000002`. Registry decoding at `0x0012d630` uses a count followed by entries of two UInt16 values. This agrees with the workspace reference's 4.5 interface; the independent implementation does not import that project's code or runtime files.
+
+The DSI constructor at `0x0003d23c` wraps an externally supplied buffer, placing its extent at `+4`, data pointer at `+16` and initial cursor **16** at `+12`. This representation differs from the live IPC receive path; it must not be assumed for every callback. The UInt32/UInt16 readers at `0x00028c24` and `0x00028c94` check the allocated extent, not necessarily the bytes actually received. `DSI::toString(ResultType)` at `0x0003dd34` identifies `0x202` as `RESULT_DATA_OK`.
+
+The 08:39 session confirms dynamic loading, client construction, DSI attachment and the notification path. The first device-ID update had result type `0x202`, no stream error, capacity **128** and cursor **0**. The old adapter rejected it using the wrong constructor model. In `CDSIIStream::receive` at `0x0003b29c`, the result header is read separately at `+0x40`; `0x0003b4cc` stores the payload length at `+8`. `setCapacity` at `0x0003d00c` grows the allocation (minimum 128), while `reset` at `0x0003d0cc` resets cursor and used length to zero. Thus this owned IPC representation has capacity at `+4`, actual received payload length at `+8`, cursor `0` at `+12` and a payload-only pointer at `+16`.
+
+Android 0.14.16 pins the corrected native adapter. It decodes only the observed IPC representation, checking `used <= capacity`, bounded capacity/length, result type, zero error and zero cursor. It does not treat allocator padding as payload or guess a fallback for the borrowed-buffer constructor. The version-2 result frame distinguishes `last_capacity` from `last_size` (actual payload bytes). Rejected, bounded attribute payloads include at most 32 prefix bytes on stderr for further diagnosis; no bytes are read when stream metadata fails validation.
+
+Connection completion paths call client vtable slot 3 (`connectViaMessagePassing`, `finalizeOnTcp` and `finalizeConnectRequestIPC`); `detachInterface` calls slot 4, and `handleDataResponse` calls slot 7. The adapter preserves both ABI header words and all eight slots and replaces only those three callbacks.
+
+`src/manual_protocol.hpp` implements only the fixed `NpmManager`/RO load payload and a correlated final-reply parser, plus bounded attribute/registry decoders. Host tests cover the actual IPC field offsets, capacity 128 with a two-byte payload, padding exclusion, unsupported cursors, oversized lengths, all 65,536 handles, byte order, fixed name/location, truncated/oversized registries, broadcast rejection, duplicates and unrelated/malformed replies. This codec does not send a request or confer startup permission.
+
+`src/manual_discovery.cpp` is a separate experimental executable, built with `make build/lab/nbtpm-manual-discovery`. It pins the DSI and MOST binaries, creates a DSI client and subscribes only to the three attributes. It has no output-stream/request sender, MOST client/controller registration, plugin loader, engine, guard or file-write path. Its process timeout starts before hashing/loading and terminates the helper after about twenty seconds. Runtime callbacks and dependency availability still need target qualification; a normal process exit is not evidence that plugin startup or recovery works.
+
+Android 0.14.12 explicitly stages this pinned dynamic diagnostic in private RAM names, verifies readback, runs `discover` once and exports its structured result through the session log. It does not start this check automatically. Unknown remote completion or a changed connection suppresses RAM cleanup and any retry. No launcher has been enabled and the native HMI approval list is unchanged. Watchdog collection was refused because `/bin` or the candidate is a symlink; this is recorded without following it and does not block the service-discovery check.
+
+The 08:27 session on November 15 confirms that the pinned discovery executable ran on `hu-omap`, checked both library hashes and exited with confirmed RAM cleanup. It stopped at `dlopen` with `Library cannot be found`; no client constructors, DSI attachment, subscriptions or plugin-load requests were reached. Android 0.14.15 adds the fixed system-library search path for this process and stderr loader tracing. The log does not yet qualify the live DSI adapter or identify a specific missing dependency.
+
+### Successful live discovery (2026-11-15 08:54 UTC)
+
+`nbt-session-20261115-085428.log.txt`, APK 0.14.16, reports a complete version-2 discovery frame from the pinned probe `6df61c64eff0da75aa46e798b8662abae027f8f27f1cd82586df2e103aea184f`. DSI attached, all three attributes were decoded and RAM cleanup was confirmed. The snapshot contains local MOST device `0x2000`, raw communication state `1`, a 440-byte registry payload in a 512-byte buffer, and one HMIControl candidate: address `0x201B`, instance `1` (FBlock `0xCF`). This address is an observation, not a configuration constant; discover it afresh for each connection.
+
+The report explicitly records zero plugin-load requests and `startup_approved=0`. It qualifies the subscribe-only discovery path on this library pair and this HU, not the send path, permission to invoke `PluginLoad`, PluginApp construction, UI health or recovery after reboot. No firmware approval entry is added.
+
+Keep communication state `1` as a raw observed value. `CHBDeviceBase::onMostCommunicationState` at `0x0008aa6c` selects its notification path when the value equals `1`. `CHBMOSTClientImpl::isCommunicationOk` at `0x00109a54` compares two private fields to `1` and `2`; that sequence alone does not prove that the raw `C0000000` attribute must equal `2`. Map both fields before using them as a command-readiness gate. Discovery completion is independent of that future gate.
+
+The next qualification is a fixed non-activating loader-interface query and a correlated reply. Its transport/marshalling and dispatch must be reviewed before exposure in Android. Do not turn this discovery result into an automatic load, reuse its address after reconnect, or infer constructor/recovery approval from it.
+
+### Reproduce the archive review
+
+```sh
+python tools/review_startup.py ../nbt-startup-review-20261115-071617.zip --output build/startup-review.json
+python tests/test_startup_review.py
+```
+
+The tool accepts a bounded fixed inventory, verifies exported hashes, reads selected XML policy fields and checks the pinned legacy `LibraryCheck` instructions. It never extracts archive paths, executes binaries, sends commands or changes the native firmware approval list. Unknown binary hashes do not inherit the pinned code finding. Missing files and unavailable facts remain explicit.
+
+## Consequence for this project
+
+Use the stock error handling for ordinary loader refusals. Keep package validation, firmware qualification and independent recovery for failures after plugin code starts. Do not test crash recovery by deliberately crashing this sole HU. The compiled firmware allowlist stays empty; this review does not authorize an HMI startup trial.

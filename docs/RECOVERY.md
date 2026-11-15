@@ -8,7 +8,7 @@ It is not installed at boot. The target firmware allowlist remains empty, so tar
 
 - `status`: read state and USB stop markers. Does not change files or mounts.
 - `arm`: record exact firmware, manager manifest and library hashes for one lab trial. Does not start HMI or change its boot scripts.
-- `gate`: consume the trial persistently before returning `TRIAL_ALLOWED`. A second invocation, an existing disable flag, changed candidate hashes, or a USB stop marker requests quarantine instead.
+- `gate`: consume the trial persistently and issue a matching private HMI arm before returning `TRIAL_ALLOWED`. A second invocation, an existing disable flag, changed candidate hashes, or a USB stop marker requests quarantine instead.
 - `disable`: persist `hmi-disabled`, then move only `NpmManager.manifest` into the existing manager quarantine directory on the same filesystem. No binary, factory plugin or boot script is changed. No restart is requested.
 
 USB stop marker: `<USB>/NBT_SAFE_MODE`. The guard reads the marker's presence only; it never executes USB content. The USB volume must already be mounted when the gate runs.
@@ -19,7 +19,7 @@ Exit codes: `0` is command success (for `gate`, one trial permitted); `20` means
 
 Guard state is under `/var/opt/nbtpm`. Quarantine is `/fs/sda0/opt/nbtpm/quarantine/NpmManager.manifest`. Existing quarantine files are never overwritten. The existing manager advisory lock is shared; source paths, state ownership and permissions are checked. RW/RO handling uses the manager's persistent `volume-uncertain` convention. An error preserves disable state and recovery evidence.
 
-Quarantine uses same-filesystem hard-link publication without replacement, verifies the published file, then removes the loader name. An interruption may leave both names: automatic retry then refuses the occupied quarantine, and startup must stop for inspection. Hard-link support and directory-entry durability require target qualification. Mount success is currently inferred from the command result, not an independent mount-flags check. File checks still have races against actors that ignore the manager lock.
+Quarantine uses same-filesystem hard-link publication without replacement, verifies the published file, then removes the loader name. An interruption may leave both names: automatic retry then refuses the occupied quarantine, and startup must stop for inspection. Hard-link support and directory-entry durability require target qualification. Native remount success now also requires statvfs mode verification, with a final ST_RDONLY check before clearing uncertainty. The real QNX driver and durability behavior remain unqualified. File checks still have races against actors that ignore the manager lock.
 
 ## Integration still required
 
@@ -50,3 +50,23 @@ These checks establish state transitions and file handling in fixtures, not hard
 ## Native settings paths
 
 The native guard, engine and HMI shim share `SettingsRoot` from `src/settings.hpp`. It supports a real `/var` or the exact owned `/var -> /fs/sda1` system alias, then uses the physical `.../opt/nbtpm` path. It refuses other targets, nested links, untrusted ownership/permissions and changed alias/volume/private-directory identities. The general package path guard is unchanged. Host tests exercise the one-shot trial and manifest quarantine through the alias. Target behavior, path-check/open races and before-HMI boot ordering remain unqualified. These changes do not install a boot hook or approve any firmware.
+
+## Guard binary and volume checks
+
+The QNX lab guard is statically linked. Make and build.ps1 run `tools/check_guard_binary.py`, which requires an ARM ELF32 executable and rejects PT_DYNAMIC/PT_INTERP. This removes declared shared-library dependencies from the recovery executable. It does not prove kernel compatibility, filesystem availability, resource-file independence or startup ordering. No boot hook is installed. The HMI library still has separate unresolved runtime-binding qualification; the SDK crypto archive cannot be linked into that shared object because it is not PIC.
+
+The native engine and guard query statvfs after both RW and RO remount commands and recheck ST_RDONLY immediately before removing volume-uncertain. A query error or wrong flag fails the operation. A failure during final confirmation retains the marker and preserves an earlier operation error. Host tests inject mount flags; separate tests exercise actual statvfs on a writable temporary filesystem. They do not perform real mounts. Android bootstrap file installation still has its own remount acknowledgement and is not covered by these native checks.
+
+## One-shot HMI handoff
+
+After candidate verification, `gate` writes and syncs `boot-attempt` as `NBTPM-BOOT-ATTEMPT-1 <fingerprint> <issued>`, then creates private `hmi-arm` as `NBTPM-HMI-1 <fingerprint> <issued>`. It never overwrites an existing arm. It returns permission only after both writes succeed; a failed arm write retains the boot attempt and returns an error. A valid timestamp must fit the signed 32-bit target epoch range.
+
+The HMI creation gate requires both files to be private, single-link regular files with matching fingerprint/time, an arm no older than 60 seconds and the separately compiled firmware approval. It persists `hmi-attempt` before BMW construction and consumes the arm once. A standalone/freshened arm without its matching checkpoint is denied. This connects the two guards but does not prove that an external caller runs before every HMI scan. No HMI process, startup script or boot hook is launched or installed. Host tests pass the actual generated handoff into the actual HMI gate with an explicit test-only reviewed flag; production approval remains closed.
+
+## Separate diagnostic probe
+
+`build/lab/nbtpm-recovery-probe probe` is a static read-only executable, separate from the mutating guard. It checks the actual volume flags and fixed private marker metadata using the same settings-root validation. It has no OpenSSL dependency and no arm, gate, disable or remount command. It does not install a hook or qualify recovery.
+
+Android can run its APK-pinned copy in temporary HU RAM and export the result. Unknown remote execution completion leaves RAM files intact; it never triggers a destructive cleanup or automatic retry. This probe is not part of the installed nine-file manager kit. See the Android project's `docs/RECOVERY_DIAGNOSTICS.md` for the transfer and cleanup contract.
+
+[Stock loader checks](STOCK_PLUGIN_LOADER.md) cover ordinary loader failures on the reviewed firmware. They do not replace the outstanding independent recovery qualification above.

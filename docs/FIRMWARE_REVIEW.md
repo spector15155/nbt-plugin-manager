@@ -16,6 +16,10 @@ Firmware fingerprint: `fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df
 
 The installed build has no imported PluginApp constructor: its empty compiled approval list allows optimization of the creation path. A missing-symbol count for that binary does not cover the future enabled path. The review tool checks the source contract separately.
 
+## Stock loader checks
+
+[Stock plugin loader review](STOCK_PLUGIN_LOADER.md) records existing manifest, load, entry-point, factory and start-result checks. They do not establish crash isolation or automatic recovery.
+
 ## Remaining blockers
 
 1. **Native settings paths (implemented; target validation pending):** `src/settings.hpp` now resolves the exact owned `/var -> /fs/sda1` alias to a physical settings directory. Profile, HMI markers, helper status/logs and boot guard use it. Generic `path()` still rejects every symlink. Alias/volume/private-directory identity changes stop the operation. Host tests pass; the installed HU binaries still predate this fix. Track target qualification as PM025.

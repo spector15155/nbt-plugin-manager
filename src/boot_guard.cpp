@@ -2,6 +2,7 @@
 // Independent, one-shot LAB gate. No boot hook is installed by this program.
 #include "settings.hpp"
 #include "writable.hpp"
+#include "volume.hpp"
 #include "../hmi/approved_profiles.hpp"
 #include <spawn.h>
 #include <sys/wait.h>
@@ -62,8 +63,11 @@ static void mountVolume(bool rw) {
 #endif
 }
 struct Mount {
-    void operator()(bool rw) const { mountVolume(rw); }
+    void operator()(bool rw) const {
+        mountVolume(rw); confirmApplicationVolume(root + "/fs/sda0", !rw);
+    }
     void confirmReadOnly() const {
+        confirmApplicationVolume(root + "/fs/sda0", true);
         need(unlink((base() + "volume-uncertain").c_str()) == 0, "PM010", "Cannot clear mount marker"); sync();
     }
 };
@@ -116,11 +120,11 @@ int main(int argc, char** argv) {
         need(action == "status" || action == "arm" || action == "gate" || action == "disable", "PM011", "Unknown action");
         settings = SettingsRoot(root);
         checkBase();
-        const char* states[] = { "boot-trial", "boot-attempt", "hmi-disabled", "hmi-attempt", "volume-uncertain" };
-        for (unsigned i = 0; i < 5; ++i) if (exists(base() + states[i])) privateFile(base() + states[i]);
+        const char* states[] = { "boot-trial", "boot-attempt", "hmi-disabled", "hmi-attempt", "volume-uncertain", "hmi-arm" };
+        for (unsigned i = 0; i < sizeof(states)/sizeof(states[0]); ++i) if (exists(base() + states[i])) privateFile(base() + states[i]);
         if (action == "status") {
-            printf("trial=%d attempt=%d disabled=%d manifest=%d usb_stop=%d\n", exists(base()+"boot-trial"),
-                   exists(base()+"boot-attempt"), exists(base()+"hmi-disabled"), exists(manifest()), usbStop());
+            printf("trial=%d attempt=%d disabled=%d manifest=%d usb_stop=%d hmi_arm=%d\n", exists(base()+"boot-trial"),
+                   exists(base()+"boot-attempt"), exists(base()+"hmi-disabled"), exists(manifest()), usbStop(), exists(base()+"hmi-arm"));
             return 0;
         }
         approved();
@@ -136,15 +140,22 @@ int main(int argc, char** argv) {
              !(st.st_mode & 0077) && fcntl(fd, F_SETLK, &lock) == 0, "PM016", "Guard/manager lock unavailable");
         if (action == "disable") return disable("Manual guard disable");
         if (action == "gate") {
-            if (exists(base()+"hmi-disabled") || usbStop() || exists(base()+"boot-attempt")) return disable("Safe mode or previous one-shot trial");
+            if (exists(base()+"hmi-disabled") || usbStop() || exists(base()+"boot-attempt") || exists(base()+"hmi-attempt")) return disable("Safe mode or previous one-shot trial");
             need(!exists(base()+"volume-uncertain"), "PM010", "Uncertain volume; refuse HMI permission");
             need(exists(base()+"boot-trial"), "PM011", "No armed trial; refuse HMI permission");
-            if (read(base()+"boot-trial", 4096) != identity()) return disable("Candidate or firmware changed");
-            writeNew(base()+"boot-attempt", "One-shot trial consumed BEFORE HMI load\n"); sync();
-            puts("TRIAL_ALLOWED: one lab attempt only; existing HMI gates still apply"); return 0;
+            std::string candidate = identity();
+            if (read(base()+"boot-trial", 4096) != candidate) return disable("Candidate or firmware changed");
+            need(!exists(base()+"hmi-arm"), "PM011", "Existing HMI arm blocks handoff; never overwrite it");
+            time_t clock = time(NULL);
+            need(clock > 0 && (unsigned long long)clock <= 2147483647ULL, "PM022", "Clock is outside the HMI arm range");
+            std::ostringstream checkpoint; checkpoint << "NBTPM-BOOT-ATTEMPT-1 " << candidate.substr(0, 64) << " " << (long)clock << "\n";
+            writeNew(base()+"boot-attempt", checkpoint.str()); sync(); // Persist before publishing the HMI handoff.
+            std::ostringstream arm; arm << "NBTPM-HMI-1 " << candidate.substr(0, 64) << " " << (long)clock << "\n";
+            writeNew(base()+"hmi-arm", arm.str()); sync();
+            puts("TRIAL_ALLOWED: HMI arm issued for at most 60s; no HMI started, existing firmware gate still applies"); return 0;
         }
         need(!exists(base()+"hmi-disabled") && !exists(base()+"boot-attempt") && !exists(base()+"boot-trial") &&
-             !exists(base()+"hmi-attempt") && !exists(base()+"volume-uncertain") && !usbStop(),
+             !exists(base()+"hmi-attempt") && !exists(base()+"hmi-arm") && !exists(base()+"volume-uncertain") && !usbStop(),
              "PM011", "Trial blocked; never clear crash/disable markers automatically");
         writeNew(base()+"boot-trial", identity()); sync(); puts("ARMED: no HMI started or boot file changed"); return 0;
     } catch (const std::exception& e) { fprintf(stderr, "%s\n", e.what()); return 30; }

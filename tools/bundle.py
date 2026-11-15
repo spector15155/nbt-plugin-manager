@@ -12,6 +12,7 @@ for name in ("SAFETY.md", "LIMITATIONS.md", "LIMITATIONS.json", "RECOVERY.md"):
     files[name] = ROOT / "docs" / name
 for name in ("LICENSE.md", "NOTICE.md"):
     files[name] = ROOT / name
+files["licenses/OpenSSL.txt"] = ROOT / "licenses/OpenSSL.txt"
 hashes = []
 with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as z:
     for name, path in files.items():

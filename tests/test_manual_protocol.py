@@ -1,0 +1,83 @@
+"""Compile the actual codec on a host; never connect to a vehicle."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+DRIVER=r'''
+#include "manual_protocol.hpp"
+#include <assert.h>
+#include <string.h>
+using namespace npm::manual;
+int main() {
+    unsigned char object[0x54]={0};object[4]=128;object[8]=2;
+    object[16]=0x78;object[17]=0x56;object[18]=0x34;object[19]=0x12;
+    object[0x44]=2;object[0x45]=2;object[0x48]=2;object[0x4b]=0xc0;
+    IncomingStream view;
+    assert(incomingStream(object,sizeof(object),view));
+    assert(view.capacity==128 && view.used==2 && view.cursor==0 && view.address==0x12345678);
+    assert(view.type==0x202 && view.id==0xc0000002U && view.error==0);
+    assert(!incomingStream(object,sizeof(object)-1,view));assert(!incomingStream(0,sizeof(object),view));
+    unsigned char framed[128];memset(framed,0xcd,sizeof(framed));framed[0]=0x34;framed[1]=0x12;
+    const uint8_t* body=0;size_t length=0;
+    // Reproduce the live IPC layout: capacity=128, two received bytes, cursor=0.
+    assert(attributePayload(framed,128,2,0,0x202,0,body,length) && body==framed && length==2);
+    assert(le16(body)==0x1234); // No header skip and no decoding allocator padding.
+    assert(!attributePayload(framed,128,129,0,0x202,0,body,length) && !body && !length);
+    assert(!attributePayload(framed,128,0,0,0x202,0,body,length));
+    assert(!attributePayload(framed,128,2,16,0x202,0,body,length));
+    assert(!attributePayload(framed,128,2,0,0x200,0,body,length));
+    assert(!attributePayload(framed,128,2,0,0x202,1,body,length));
+    assert(!attributePayload(framed,16384,2,0,0x202,0,body,length));
+    std::vector<uint8_t> largest(8192,0);
+    assert(attributePayload(&largest[0],8192,4100,0,0x202,0,body,length) && length==4100);
+    assert(!attributePayload(&largest[0],8192,4101,0,0x202,0,body,length));
+    assert(!attributePayload(0,128,2,0,0x202,0,body,length));
+    std::vector<uint8_t> p=loadPayload(0x1234);
+    const unsigned char expected[]={0x12,0x34,2,'N','p','m','M','a','n','a','g','e','r',0,0};
+    assert(p.size()==sizeof(expected) && !memcmp(&p[0],expected,sizeof(expected)));
+    for (unsigned h=0;h<=65535;++h) {
+        p=loadPayload(uint16_t(h));
+        assert(p.size()==15 && p[0]==h/256 && p[1]==h%256 && !memcmp(&p[2],expected+2,13));
+    }
+    std::vector<Target> t;
+    const unsigned char reg[]={3,0,0,0, 0x01,0x01,0x01,0xcf, 0x01,0x01,0x01,0xcf, 0x02,0x01,0x00,0x12};
+    assert(registry(reg,sizeof(reg),t) && t.size()==1 && t[0].address==0x101 && t[0].instance==1);
+    assert(!registry(reg,sizeof(reg)-1,t) && t.empty());
+    assert(!registry(0,0,t));
+    unsigned char bad[sizeof(reg)]; memcpy(bad,reg,sizeof(bad)); bad[0]=255; bad[1]=255;
+    assert(!registry(bad,sizeof(bad),t));
+    memcpy(bad,reg,sizeof(bad)); bad[4]=255; bad[5]=255; assert(!registry(bad,sizeof(bad),t));
+    memcpy(bad,reg,sizeof(bad)); bad[6]=255; assert(!registry(bad,sizeof(bad),t));
+    const unsigned char empty[]={0,0,0,0}; assert(registry(empty,4,t) && t.empty());
+    std::vector<uint8_t> huge(4+4*1025,0); huge[0]=1; huge[1]=4;
+    assert(!registry(&huge[0],huge.size(),t));
+    for(unsigned i=0;i<17;++i){p.clear();p.resize(4+4*17,0);p[0]=17;
+       for(unsigned j=0;j<17;++j){p[4+j*4]=1+j;p[6+j*4]=1;p[7+j*4]=0xcf;}
+       assert(!registry(&p[0],p.size(),t) && t.empty());}
+    const unsigned char ok[]={0x12,0x34,0}, refused[]={0x12,0x34,3};
+    Target target(0x101,1);
+    assert(loadReply(target,0x102,0x1234,0x101,0x102,FBlock,1,Load,ResultAck,ok,3)==Success);
+    assert(loadReply(target,0x102,0x1234,0x101,0x102,FBlock,1,Load,ResultAck,refused,3)==Refused);
+    assert(loadReply(target,0x102,0x3412,0x101,0x102,FBlock,1,Load,ResultAck,ok,3)==Unrelated);
+    for(unsigned i=0;i<7;++i) {
+       unsigned v[]={0x101,0x102,FBlock,1,Load,ResultAck,3};++v[i];
+       Reply r=loadReply(target,0x102,0x1234,v[0],v[1],v[2],v[3],v[4],v[5],ok,v[6]);
+       assert(r!=Success && r!=Refused);
+    }
+    assert(loadReply(target,0x102,0x1234,0x101,0x102,FBlock,1,Load,ResultAck,0,3)==Malformed);
+    assert(loadReply(Target(),0,0x1234,0,0,FBlock,0,Load,ResultAck,ok,3)==Malformed);
+}
+'''
+
+
+class ManualProtocolTests(unittest.TestCase):
+    def test_fixed_payload_registry_bounds_and_correlated_replies(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            p=Path(temporary);source=p/"driver.cpp";source.write_text(DRIVER)
+            subprocess.run(["g++","-std=c++98","-Wall","-Wextra","-Werror","-I",str(ROOT/"src"),str(source),"-o",str(p/"driver")],check=True)
+            subprocess.run([str(p/"driver")],check=True,timeout=15)
+
+
+if __name__=="__main__":unittest.main()

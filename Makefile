@@ -8,17 +8,30 @@ build:
 	mkdir -p build
 build/nbtpm-inspect: src/inspect.cpp src/fs.hpp src/settings.hpp | build
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -o $@ src/inspect.cpp -lcrypto -lang-c++
-lab: resources build/lab/nbtpm build/lab/NpmManager/libNpmManager.so build/lab/nbtpm-boot-guard
+lab: resources build/lab/nbtpm build/lab/NpmManager/libNpmManager.so build/lab/nbtpm-boot-guard build/lab/nbtpm-recovery-probe
 resources:
 	python3 tools/resources.py
-build/lab/nbtpm: src/main.cpp src/engine.hpp src/package.hpp src/fs.hpp src/settings.hpp src/writable.hpp
+build/lab/nbtpm: src/main.cpp src/engine.hpp src/package.hpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -o $@ src/main.cpp -lcrypto -lsocket -lang-c++
-build/lab/nbtpm-boot-guard: src/boot_guard.cpp src/fs.hpp src/settings.hpp src/writable.hpp hmi/approved_profiles.hpp
-	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -o $@ src/boot_guard.cpp -lcrypto -lang-c++
+build/lab/nbtpm-boot-guard: src/boot_guard.cpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp hmi/approved_profiles.hpp tools/check_guard_binary.py Makefile
+	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -static -o $@ src/boot_guard.cpp -lcrypto -lang-c++
+	python tools/check_guard_binary.py $@
 build/lab/NpmManager/libNpmManager.so: hmi/manager.cpp hmi/framework.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp src/engine.hpp src/fs.hpp src/settings.hpp
 	$(QCC) -Vgcc_ntoarmv7le_gpp $(CXXFLAGS) -DNBTPM_LAB -fPIC -shared -Wl,-soname,libNpmManager.so -Wl,--allow-shlib-undefined -o $@ hmi/manager.cpp -lcrypto -lang-c++
+build/lab:
+	mkdir -p build/lab
+build/lab/nbtpm-recovery-probe: src/recovery_probe.cpp src/fs.hpp src/settings.hpp src/volume.hpp tools/check_guard_binary.py Makefile | build/lab
+	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -static -o $@ src/recovery_probe.cpp -lang-c++
+	python tools/check_guard_binary.py $@
+build/lab/nbtpm-manual-discovery: src/manual_discovery.cpp src/manual_protocol.hpp src/fs.hpp Makefile | build/lab
+	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
 test:
 	python3 tests/test_manager.py
 	python3 tests/test_boot_guard.py
 	python3 tests/test_inspect_readonly.py
 	python3 tests/test_settings.py
+	python3 tests/test_volume_mode.py
+	python3 tests/test_guard_binary.py
+	python3 tests/test_recovery_probe.py
+	python3 tests/test_startup_review.py
+	python3 tests/test_manual_protocol.py
