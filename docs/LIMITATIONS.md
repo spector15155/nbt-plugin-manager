@@ -36,3 +36,4 @@ Generated with `python tools/limitations.py`. Edit the JSON source, then regener
 | PM024 | Independent one-shot recovery gate has no qualified boot integration | partial |
 | PM025 | Native settings-root alias support requires target qualification | partial |
 | PM026 | Manual startup of an already registered PluginApp is incomplete | partial |
+| PM027 | Bluetooth companion transport is not qualified | planned |

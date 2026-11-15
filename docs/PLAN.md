@@ -1,5 +1,30 @@
 # Development plan
 
+## Android companion over Bluetooth
+
+Status: requested; feasibility reviewed from local sources, transport not implemented or tested on this HU.
+
+- Android owns the catalog, internet downloads, package selection, install/update/remove controls, progress and logs. Show installed and available versions from a confirmed HU snapshot; distinguish disconnected/stale state from current status.
+- HU owns package validation, compatibility, inventory and serialized transactions. Android and HMI use the same backend and confirmed state. The phone downloads using its own internet connection; HU internet is not required for this design.
+- Investigate Bluetooth Classic RFCOMM/SPP with a dedicated store service/UUID. Android supports this client interface. Local NBT-AAD registers an SPP service through BSS_GAP.SGBluetoothGap and uses /dev/btsppN, which is evidence of available primitives, not qualification of a second service.
+- First qualify device/service identification and exclusive ownership without reading unknown btspp nodes. NBT-AAD currently scans shared nodes, so a separate UUID alone cannot establish noninterference. Test coexistence with Android Auto, calls and media; do not reuse their UUIDs or imitate their protocol.
+- Start with an explicitly launched separate-process HU agent and read-only inventory/status exchange. ENET remains the bootstrap and diagnostic path. Automatic agent startup requires a separate reviewed lifecycle; opening/autostarting the HMI screen must not be its implicit prerequisite or substitute.
+- Bind access to the intended phone through authenticated enrollment during ENET setup. Expose bounded manager operations rather than shell/SSH commands or arbitrary file paths. A paired Bluetooth device alone must not gain install privileges.
+- Add bounded package transfer, free-space checks, resumable staging and complete hash verification before installation. Measure actual throughput before choosing package limits or promising transfer times. Resuming transfer must never replay an install with unknown completion.
+- Retain existing firmware, package, lock, backup, transaction and recovery restrictions. Bluetooth changes the transport, not installation approval or compatibility. Autostart remains off until the matching plugin/version/files/firmware pass the startup check below.
+
+## HU installed-plugin UI
+
+Status: requested; design recorded, not implemented.
+
+- Replace the main screen's operation buttons with a vertical list of installed plugins, showing icon, name and current state. The full install/update catalog belongs in Android. Use English UI text.
+- Support iDrive rotation to move through rows, press to open plugin details and Back to return with the previous selection preserved. Verify scrolling and focus on the actual display.
+- Expose Enabled and Autostart checkboxes for supported managed plugins, with concise version/state information. Autostart is unavailable until the startup check succeeds; enabling a plugin must not implicitly enable autostart. Keep diagnostics separate.
+- Define Enabled separately from Running. If the adapter cannot safely apply a change live, report that it applies after an HMI restart rather than claiming the plugin stopped. Do not stop or restart HMI automatically.
+- Populate entries from actual installed-plugin inventory. Existing third-party plugins require explicit adoption and a supported adapter; factory plugins and protected manager files remain protected. Do not assume discovery grants management rights.
+- Prefer stock HMI list/image components. Exported NbtAad and ActiveSeating XML contain raListModel/list and image models; the local NBT-AAD source demonstrates DataTableBase updates. Those examples establish separate primitives, not a verified selectable icon-row layout. Qualify row types, selection callbacks, image references and bounds before shipping the new layout.
+- Use bounded, locally validated icons with a built-in fallback. Keep list/model updates on the HMI thread and slow inventory/package work in the existing helper process. A visual preview is not target validation.
+
 ## Start the already registered store
 
 Status: unload/load, arm consumption and UI opening confirmed on the supplied HU with APK 0.14.32. Button actions, continued stability and recovery remain unverified.
