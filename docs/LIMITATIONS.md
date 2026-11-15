@@ -25,7 +25,7 @@ Generated with `python tools/limitations.py`. Edit the JSON source, then regener
 | PM013 | One mutation per HMI session; multi-file updates are not globally atomic | enforced |
 | PM014 | Numeric versions only; downgrades use rollback | enforced |
 | PM015 | Identical package or state is a no-op | enforced |
-| PM016 | One operation and one candidate per package ID | enforced |
+| PM016 | One operation and one candidate per package ID | partial |
 | PM017 | Parked-state confirmation is manual; Android Auto must be stopped | partial |
 | PM018 | USB/local CLI only; no network server or store | not-implemented |
 | PM019 | Native plugins are not sandboxed | architectural |
@@ -35,4 +35,4 @@ Generated with `python tools/limitations.py`. Edit the JSON source, then regener
 | PM023 | File metadata support is limited to mode, UID and GID | partial |
 | PM024 | Independent one-shot recovery gate has no qualified boot integration | partial |
 | PM025 | Native settings-root alias support requires target qualification | partial |
-| PM026 | Manual PluginApp startup has no qualified transport client | partial |
+| PM026 | Manual startup of an already registered PluginApp is incomplete | partial |

@@ -3,6 +3,7 @@
 #include "settings.hpp"
 #include "writable.hpp"
 #include "volume.hpp"
+#include "operation_lock.hpp"
 #include "../hmi/approved_profiles.hpp"
 #include <spawn.h>
 #include <sys/wait.h>
@@ -115,8 +116,9 @@ int main(int argc, char** argv) {
         need(argc >= 4 && std::string(argv[1]) == "--root", "PM011", "Host guard requires --root TEST_DIRECTORY");
         root = argv[2]; path(root, true); need(root.size() > 1, "PM011", "Refusing host root"); first = 3;
 #endif
-        need(argc == first + 1, "PM011", "Usage: nbtpm-boot-guard status|arm|gate|disable");
+        need(argc == first + 1, "PM011", "Usage: nbtpm-boot-guard capabilities|status|arm|gate|disable");
         std::string action = argv[first];
+        if(action == "capabilities"){puts("NBTPM-GUARD-2 settings-operation-lock");return 0;}
         need(action == "status" || action == "arm" || action == "gate" || action == "disable", "PM011", "Unknown action");
         settings = SettingsRoot(root);
         checkBase();
@@ -128,16 +130,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         approved();
-        // Same advisory lock as the transaction CLI. No concurrent quarantine/install.
-        std::string lockPath = root + "/dev/shmem/nbtpm.lock"; path(lockPath);
-        int flags = O_RDWR | O_CREAT;
-#ifdef O_NOFOLLOW
-        flags |= O_NOFOLLOW;
-#endif
-        int fd = open(lockPath.c_str(), flags, 0600);
-        struct stat st; struct flock lock; memset(&lock, 0, sizeof(lock)); lock.l_type = F_WRLCK; lock.l_whence = SEEK_SET;
-        need(fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_nlink == 1 &&
-             !(st.st_mode & 0077) && fcntl(fd, F_SETLK, &lock) == 0, "PM016", "Guard/manager lock unavailable");
+        // Same real-filesystem inode as the transaction CLI. No concurrent writers.
+        OperationLock operation(settings);
         if (action == "disable") return disable("Manual guard disable");
         if (action == "gate") {
             if (exists(base()+"hmi-disabled") || usbStop() || exists(base()+"boot-attempt") || exists(base()+"hmi-attempt")) return disable("Safe mode or previous one-shot trial");

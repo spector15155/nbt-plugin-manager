@@ -11,9 +11,9 @@ build/nbtpm-inspect: src/inspect.cpp src/fs.hpp src/settings.hpp | build
 lab: resources build/lab/nbtpm build/lab/NpmManager/libNpmManager.so build/lab/nbtpm-boot-guard build/lab/nbtpm-recovery-probe
 resources:
 	python3 tools/resources.py
-build/lab/nbtpm: src/main.cpp src/engine.hpp src/package.hpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp
+build/lab/nbtpm: src/main.cpp src/engine.hpp src/package.hpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp src/operation_lock.hpp
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -o $@ src/main.cpp -lcrypto -lsocket -lang-c++
-build/lab/nbtpm-boot-guard: src/boot_guard.cpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp hmi/approved_profiles.hpp tools/check_guard_binary.py Makefile
+build/lab/nbtpm-boot-guard: src/boot_guard.cpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp src/operation_lock.hpp hmi/approved_profiles.hpp tools/check_guard_binary.py Makefile
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -static -o $@ src/boot_guard.cpp -lcrypto -lang-c++
 	python tools/check_guard_binary.py $@
 build/lab/NpmManager/libNpmManager.so: hmi/manager.cpp hmi/framework.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp src/engine.hpp src/fs.hpp src/settings.hpp
@@ -29,8 +29,10 @@ build/lab/nbtpm-manual-registration: src/manual_discovery.cpp src/manual_protoco
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_REGISTRATION_CHECK -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
 build/lab/nbtpm-manual-version: src/manual_discovery.cpp src/manual_protocol.hpp src/fs.hpp Makefile | build/lab
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_VERSION_CHECK -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
-build/lab/nbtpm-manual-load: src/manual_discovery.cpp src/manual_protocol.hpp src/fs.hpp Makefile | build/lab
+build/lab/nbtpm-manual-load: src/manual_discovery.cpp src/manual_protocol.hpp src/fs.hpp src/settings.hpp src/operation_lock.hpp src/engine.hpp src/package.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp Makefile | build/lab
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LOAD_CHECK -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
+build/lab/nbtpm-registered-start: src/manual_discovery.cpp src/manual_protocol.hpp src/registered_start.hpp src/fs.hpp src/settings.hpp src/operation_lock.hpp src/engine.hpp src/package.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp Makefile | build/lab
+	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_REGISTERED_CHECK -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
 test:
 	python3 tests/test_manager.py
 	python3 tests/test_boot_guard.py
@@ -44,3 +46,5 @@ test:
 	python3 tests/test_manual_registration.py
 	python3 tests/test_manual_version.py
 	python3 tests/test_manual_load.py
+	python3 tests/test_operation_lock.py
+	python3 tests/test_registered_start.py

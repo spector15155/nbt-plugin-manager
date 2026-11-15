@@ -14,6 +14,8 @@ DRIVER=r'''
 #include <string.h>
 #include <sys/mman.h>
 unsigned requests=0,sends=0,notes=0,requested=0;bool corrupt=false;
+bool permit=true;unsigned permissionChecks=0;
+bool fakePermission(){++permissionChecks;return permit;}
 void fakeConstruct(void* s,void*,void*,int,unsigned,unsigned,unsigned id,const void*,const void*,int sequence){
     assert((id==0xf && sequence==registrationSequence) || (id==0x10 && sequence==registrationSequence) ||
            (id==2 && sequence==loadSequence));
@@ -35,6 +37,7 @@ void install(){
     int fd=17;memcpy(static_cast<char*>(clientObject)+0x140,&fd,4);
     output.construct=fakeConstruct;output.write=fakeWrite;output.send=fakeSend;output.destroy=fakeDestroy;
     api.notify=fakeNotify;
+    checkLoadPermission=fakePermission;
 }
 void* lowMap(){
     int flags=MAP_PRIVATE|MAP_ANONYMOUS;
@@ -47,6 +50,14 @@ void* lowMap(){
 }
 int main(int argc,char** argv){
     install();
+    if(argc==3 && !strcmp(argv[1],"permission-fixture")){
+        bool ready=loadPermissionAt(npm::Layout(argv[2]));
+        printf("ready=%u missing=%u\n",ready?1:0,permissionMissing?1:0);return 0;
+    }
+    if(argc==2 && !strcmp(argv[1],"denied")){
+        registeredClient=17;registeredDevice=8285;targets.push_back(npm::manual::Target(8227,1));permit=false;
+        assert(loadRequest()==-996 && sends==0 && !loadSubmitted && permissionChecks==1);return 0;
+    }
     if(argc==2 && !strcmp(argv[1],"direct")){
         registeredClient=17;registeredDevice=8285;targets.push_back(npm::manual::Target(8227,1));
         assert(loadRequest()==0 && sends==1 && loadSubmitted);
@@ -77,16 +88,33 @@ int main(int argc,char** argv){
     payload[16]=0xcf;payload[17]=1;payload[18]=0x32;payload[19]=0x0c;payload[20]=0x0d;
     payload[28]=3;payload[32]=0x4e;payload[33]=0x50;
     if(!strcmp(argv[1],"refused"))payload[34]=1;
+    if(!strcmp(argv[1],"error-ack")){payload[20]=9;payload[28]=4;payload[34]=1;payload[35]=0;}
+    if(!strcmp(argv[1],"wrong-handle")){payload[20]=9;payload[34]=1;payload[33]=0x51;}
     if(!strcmp(argv[1],"ignore"))payload[14]=0x24;
     memset(object,0,0x54);
-    put32(object+4,128);put32(object+8,35);put32(object+16,uint32_t(uintptr_t(memory)));
+    put32(object+4,128);put32(object+8,!strcmp(argv[1],"error-ack")?36:35);put32(object+16,uint32_t(uintptr_t(memory)));
     put32(object+0x44,0x200);put32(object+0x48,0x80000001U);
-    if(!strcmp(argv[1],"ignore")){data(clientObject,object);assert(!loadSeen);return 0;}
+    if(!strcmp(argv[1],"ignore") || !strcmp(argv[1],"wrong-handle")){data(clientObject,object);assert(!loadSeen);return 0;}
     data(clientObject,object);assert(false);
 }
 '''
 
 class LoadSenderTests(unittest.TestCase):
+    def test_missing_permission_is_read_only_and_does_not_hide_stop_markers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);base=root/'var/opt/nbtpm';base.mkdir(parents=True,mode=0o700)
+            plugin=root/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager';plugin.mkdir(parents=True)
+            (plugin/'NpmManager.manifest').write_text('manifest');(plugin/'libNpmManager.so').write_bytes(b'library')
+            (root/'mnt/umass0').mkdir(parents=True)
+            before={str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*') if p.is_file()}
+            result=subprocess.run([str(self.binary),'permission-fixture',directory],check=True,capture_output=True,text=True)
+            self.assertIn('ready=0 missing=1',result.stdout);self.assertNotIn('PM003',result.stderr)
+            self.assertEqual(before,{str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*') if p.is_file()})
+            for marker in (base/'hmi-disabled',base/'hmi-attempt',base/'boot-attempt',base/'registered-start-attempt',root/'mnt/umass0/NBT_SAFE_MODE'):
+                marker.write_text('stop');marker.chmod(0o600)
+                result=subprocess.run([str(self.binary),'permission-fixture',directory],check=True,capture_output=True,text=True)
+                self.assertIn('ready=0 missing=0',result.stdout);marker.unlink()
+
     @classmethod
     def setUpClass(cls):
         cls.temp=tempfile.TemporaryDirectory();cls.addClassCleanup(cls.temp.cleanup)
@@ -97,6 +125,18 @@ class LoadSenderTests(unittest.TestCase):
 
     def test_one_load_and_a_corrupt_write_does_not_send(self):
         subprocess.run([str(self.binary),'direct'],check=True,timeout=10)
+
+    def test_missing_or_expired_permission_prevents_the_actual_send(self):
+        result=subprocess.run([str(self.binary),'denied'],check=True,timeout=10,capture_output=True,text=True)
+        self.assertNotIn('FAKE_DSI_REQUEST=2',result.stderr)
+
+    def test_error_ack_is_a_correlated_failure_and_never_a_success_or_retry(self):
+        result=subprocess.run([str(self.binary),'error-ack'],check=True,timeout=10,capture_output=True,text=True)
+        self.assertIn('status=load_error\n',result.stdout)
+        self.assertIn('load_operation=9\nload_result=1\n',result.stdout)
+        self.assertIn('payload_hex=4e500100',result.stderr)
+        self.assertEqual(result.stderr.count('FAKE_DSI_REQUEST=2\n'),1)
+        subprocess.run([str(self.binary),'wrong-handle'],check=True,timeout=10,capture_output=True)
 
     def test_accepted_result_unregisters_once(self):
         result=subprocess.run([str(self.binary),'status'],check=True,timeout=10,capture_output=True,text=True)

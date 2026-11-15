@@ -6,7 +6,7 @@
 #include <vector>
 namespace npm { namespace manual {
 // HMIControl/PluginLoad in the reviewed HMI. No arbitrary plugin or location input.
-enum { FBlock = 0xcf, Load = 0xc32, LoadHandle = 0x4e50, VersionFunction = 0xc04, VersionGet = 1,
+enum { FBlock = 0xcf, Load = 0xc32, LoadHandle = 0x4e50, Unload = 0xc33, UnloadHandle = 0x4e55, VersionFunction = 0xc04, VersionGet = 1,
       VersionStatus = 0xc, VersionError = 0xf, StartResultAck = 6, ResultAck = 13, MaxRegistry = 1024 };
 inline uint16_t le16(const uint8_t* p) { return uint16_t(p[0] | (uint16_t(p[1]) << 8)); }
 inline uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
@@ -129,17 +129,35 @@ inline std::vector<uint8_t> loadQuery(uint32_t client,uint16_t destination,uint1
     return p;
 }
 enum LoadView { LoadUnrelated, LoadAccepted, LoadRefused, LoadErrorSeen, LoadUnexpected };
-inline LoadView loadStatus(const IncomingStream& view,const uint8_t* raw,const Target& target,uint16_t our){
+inline std::vector<uint8_t> unloadQuery(uint32_t client,uint16_t destination,uint16_t source,uint8_t instance){
+    std::vector<uint8_t> p=loadQuery(client,destination,source,instance);
+    if(!p.empty()){p[22]=uint8_t(Unload);p[23]=uint8_t(Unload>>8);p[36]=uint8_t(UnloadHandle>>8);p[37]=uint8_t(UnloadHandle);}
+    return p;
+}
+inline LoadView pluginStatus(const IncomingStream& view,const uint8_t* raw,const Target& target,uint16_t our,unsigned function,unsigned handle){
     if(view.id!=0x80000001U || view.type!=0x200 || view.error || view.cursor ||
-       view.used<35 || view.used>256 || view.capacity<view.used || view.capacity>8192 || !raw)return LoadUnrelated;
+       view.used<33 || view.used>256 || view.capacity<view.used || view.capacity>8192 || !raw)return LoadUnrelated;
     if(!target.address || target.address==0xffff || target.instance==255 || !our || our==0xffff)return LoadUnexpected;
     if(le16(raw+14)!=target.address || le16(raw+12)!=our || raw[16]!=FBlock || raw[17]!=target.instance ||
-       le16(raw+18)!=Load)return LoadUnrelated;
+       le16(raw+18)!=function)return LoadUnrelated;
     uint32_t bytes=le32(raw+28);
-    if(bytes>view.used-32)return LoadUnexpected;
-    if(raw[20]==VersionError)return LoadErrorSeen;
-    if(raw[20]!=ResultAck || bytes!=3 || raw[32]!=uint8_t(LoadHandle>>8) || raw[33]!=uint8_t(LoadHandle))return LoadUnexpected;
+    if(bytes!=view.used-32)return LoadUnexpected;
+    if(raw[20]==VersionError)return bytes>=1 && bytes<=21?LoadErrorSeen:LoadUnexpected;
+    if(raw[20]==9){
+        // Generic ErrorAck: BE sender handle, UByte error, then up to 20 detail bytes.
+        // The pinned proxy decoder delegates operation 9 to 0x02191bdc.
+        if(bytes<3 || bytes>23)return LoadUnexpected;
+        if(raw[32]!=uint8_t(handle>>8) || raw[33]!=uint8_t(handle))return LoadUnrelated;
+        return LoadErrorSeen;
+    }
+    if(raw[20]!=ResultAck || bytes!=3 || raw[32]!=uint8_t(handle>>8) || raw[33]!=uint8_t(handle))return LoadUnexpected;
     return raw[34]==0 ? LoadAccepted : LoadRefused;
+}
+inline LoadView loadStatus(const IncomingStream& view,const uint8_t* raw,const Target& target,uint16_t our){
+    return pluginStatus(view,raw,target,our,Load,LoadHandle);
+}
+inline LoadView unloadStatus(const IncomingStream& view,const uint8_t* raw,const Target& target,uint16_t our){
+    return pluginStatus(view,raw,target,our,Unload,UnloadHandle);
 }
 enum Reply { Unrelated, Success, Refused, Malformed };
 // A timeout has no success meaning. A caller must also correlate its DSI session/sequence.

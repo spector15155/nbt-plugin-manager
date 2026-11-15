@@ -2,7 +2,7 @@
 // Separate process. Default build subscribes only. Registration sends DSI requests
 // F and 10. The version build sends one HMIVersionInfo Get. The load build sends
 // one NpmManager PluginLoad. Neither changes autostart or retries.
-#if defined(NBTPM_LOAD_CHECK)
+#if defined(NBTPM_LOAD_CHECK) || defined(NBTPM_REGISTERED_CHECK)
 #define NBTPM_HAS_OUTPUT 1
 #define NBTPM_VERSION_QUERY 0
 #define NBTPM_LOAD_QUERY 1
@@ -21,6 +21,14 @@
 #endif
 #include "fs.hpp"
 #include "manual_protocol.hpp"
+#if NBTPM_LOAD_QUERY
+#include "../hmi/start_guard.hpp"
+#include "operation_lock.hpp"
+#include <iostream>
+#if defined(NBTPM_REGISTERED_CHECK)
+#include "registered_start.hpp"
+#endif
+#endif
 #include <dlfcn.h>
 #include <pthread.h>
 #include <sys/utsname.h>
@@ -52,9 +60,70 @@ int versionRequest();
 #elif NBTPM_LOAD_QUERY
 const int loadSequence=0x4e504d33;
 bool loadSubmitted=false,loadSeen=false;
+bool permissionMissing=false;
 int loadSendRc=-999;unsigned loadOperation=0,loadResult=255;
 uint16_t loadSource=0,loadDestination=0;
 int loadRequest();
+#if defined(NBTPM_REGISTERED_CHECK)
+npm::RegisteredStart* registeredTrial=0;
+bool unloadSubmitted=false,unloadSeen=false,trialRenewed=false,journalWritten=false;
+int unloadSendRc=-999;unsigned unloadOperation=0,unloadResult=255;
+uint16_t unloadSource=0,unloadDestination=0;
+int unloadRequest();
+#endif
+void checkUsbStart(const npm::Layout& layout) {
+    std::vector<std::string> mounts=npm::entries(layout.root+"/mnt");
+    for(size_t i=0;i<mounts.size();++i)if(mounts[i].substr(0,5)=="umass"){
+        std::string stop=layout.root+"/mnt/"+mounts[i]+"/NBT_SAFE_MODE";npm::path(stop);
+        npm::need(!npm::exists(stop),"PM022","USB safe-mode marker blocks startup");
+    }
+}
+bool loadPermissionAt(const npm::Layout& layout) {
+    try {
+        permissionMissing=false;
+        const std::string base=layout.settings()+"/";
+        checkUsbStart(layout);
+#if !defined(NBTPM_REGISTERED_CHECK)
+        npm::need(!npm::exists(layout.settingsRoot.file("registered-start-attempt")),"PM026",
+                  "A registered-start attempt is journaled; ordinary loads and permission checks cannot authorize a retry");
+#endif
+        struct statvfs settingsVolume;
+        npm::need(statvfs(base.c_str(),&settingsVolume)==0,"PM010","Cannot inspect settings volume mount flags");
+        npm::need(!(settingsVolume.f_flag&ST_RDONLY),"PM010","Settings volume is read-only; one-shot state cannot be written or consumed");
+        if(!npm::exists(layout.settingsRoot.file("hmi-arm")) && !npm::exists(base+"hmi-disabled") &&
+           !npm::exists(base+"hmi-attempt") && !npm::exists(base+"boot-attempt") &&
+           !npm::exists(base+"volume-uncertain") && !npm::exists(layout.state+"/pending") &&
+           npm::exists(layout.plugins+"/NpmManager/NpmManager.manifest") && npm::exists(layout.plugins+"/NpmManager/libNpmManager.so")) {
+            permissionMissing=true;
+            fprintf(stderr,"One-shot permission has not been issued. Use Allow one start; no load request sent.\n");return false;
+        }
+        std::string fingerprint;
+        if (!npmguard::ready(layout,true,(long)time(NULL),&fingerprint)) {
+            fprintf(stderr,"Start permission denied: missing, expired, consumed or inconsistent arm/checkpoint\n");return false;
+        }
+        npm::need(npmApprovedHmiProfile(fingerprint),"PM002","Unreviewed firmware; no load request");
+        npm::need(!npm::exists(base+"volume-uncertain") && !npm::exists(layout.state+"/pending"),"PM010","Unfinished operation blocks startup");
+        const std::string folder=layout.plugins+"/NpmManager";
+        std::string identity=fingerprint+"\n"+npm::sha(folder+"/NpmManager.manifest")+"\n"+npm::sha(folder+"/libNpmManager.so")+"\n";
+        struct stat trial=npm::regular(base+"boot-trial",4096);
+        npm::need(trial.st_uid==geteuid() && !(trial.st_mode&0077) && trial.st_nlink==1 && npm::read(base+"boot-trial",4096)==identity,
+                  "PM022","Installed plugin differs from the armed trial");
+        std::istringstream arm(npm::read(layout.settingsRoot.file("hmi-arm"),256));
+        std::string magic,armedFingerprint,extra;long issued=0,now=(long)time(NULL);
+        npm::need(bool(arm>>magic>>armedFingerprint>>issued) && !(arm>>extra) && magic=="NBTPM-HMI-1" &&
+                  armedFingerprint==fingerprint && issued>0 && now>=issued && now-issued<=60,
+                  "PM022","Start permission expired or changed during verification");
+        npm::need(!npm::exists(layout.settingsRoot.file("hmi-disabled")) && !npm::exists(layout.settingsRoot.file("hmi-attempt")) &&
+                  !npm::exists(layout.settingsRoot.file("volume-uncertain")) && !npm::exists(layout.state+"/pending"),
+                  "PM022","Guard state changed during verification");
+        checkUsbStart(layout);
+        return true;
+    } catch(const std::exception& e) {fprintf(stderr,"Start permission denied: %.400s\n",e.what());return false;}
+    catch(...) {fprintf(stderr,"Start permission denied: unknown check failure\n");return false;}
+}
+bool loadPermission() { return loadPermissionAt(npm::Layout()); }
+// Internal seam for host tests; no command-line override is exposed.
+bool (*checkLoadPermission)()=loadPermission;
 #endif
 int registrationRequest(bool remove);
 #endif
@@ -68,7 +137,9 @@ const char* currentStage = "preflight";
 void stage(const char* value) { pthread_mutex_lock(&lock); currentStage=value; pthread_mutex_unlock(&lock); }
 void __attribute__((noreturn)) finish(const char* status) {
     pthread_mutex_lock(&lock);
-#if NBTPM_LOAD_QUERY
+#if defined(NBTPM_REGISTERED_CHECK)
+    printf("NBTPM-MANUAL-REGISTERED-1\n");
+#elif NBTPM_LOAD_QUERY
     printf("NBTPM-MANUAL-LOAD-1\n");
 #elif NBTPM_VERSION_QUERY
     printf("NBTPM-MANUAL-VERSION-1\n");
@@ -87,8 +158,17 @@ void __attribute__((noreturn)) finish(const char* status) {
     printf("registration_requests=%u\nregistration_sequence=%u\nregistration_send_rc=%d\nregistration_seen=%u\nregistered_client=%u\nregistered_device=%u\nunregister_requests=%u\nunregister_send_rc=%d\nmost_messages_requested=%u\nload_requests=%u\nload_send_rc=%d\nload_seen=%u\nload_operation=%u\nload_result=%u\nload_source=%u\nload_destination=%u\n",
            registrationSent?1:0,unsigned(registrationSequence),registrationSendRc,registrationSeen?1:0,
            unsigned(registeredClient),unsigned(registeredDevice),unregisterSent?1:0,unregisterSendRc,
-           loadSubmitted?1:0,loadSubmitted?1:0,loadSendRc,loadSeen?1:0,loadOperation,loadResult,
+#if defined(NBTPM_REGISTERED_CHECK)
+           unsigned(loadSubmitted)+unsigned(unloadSubmitted),
+#else
+           loadSubmitted?1:0,
+#endif
+           loadSubmitted?1:0,loadSendRc,loadSeen?1:0,loadOperation,loadResult,
            unsigned(loadSource),unsigned(loadDestination));
+#if defined(NBTPM_REGISTERED_CHECK)
+    printf("unload_requests=%u\nunload_send_rc=%d\nunload_seen=%u\nunload_operation=%u\nunload_result=%u\nunload_source=%u\nunload_destination=%u\ntrial_renewed=%u\njournal_written=%u\n",
+           unloadSubmitted?1:0,unloadSendRc,unloadSeen?1:0,unloadOperation,unloadResult,unsigned(unloadSource),unsigned(unloadDestination),trialRenewed?1:0,journalWritten?1:0);
+#endif
 #elif NBTPM_VERSION_QUERY
     printf("registration_requests=%u\nregistration_sequence=%u\nregistration_send_rc=%d\nregistration_seen=%u\nregistered_client=%u\nregistered_device=%u\nunregister_requests=%u\nunregister_send_rc=%d\nmost_messages_requested=%u\nversion_requests=%u\nversion_send_rc=%d\nversion_seen=%u\nversion_operation=%u\nversion_source=%u\nversion_destination=%u\n",
            registrationSent?1:0,unsigned(registrationSequence),registrationSendRc,registrationSeen?1:0,
@@ -103,6 +183,9 @@ void __attribute__((noreturn)) finish(const char* status) {
 #if !NBTPM_LOAD_QUERY
     printf("load_requests=0\n");
 #endif
+#if defined(NBTPM_REGISTERED_CHECK)
+    printf("persistent_writes_requested=1\nstartup_approved=0\nEND-NBTPM-MANUAL-REGISTERED\n");
+#else
     printf("persistent_writes_requested=0\nstartup_approved=0\n");
 #if NBTPM_LOAD_QUERY
     printf("END-NBTPM-MANUAL-LOAD\n");
@@ -112,6 +195,7 @@ void __attribute__((noreturn)) finish(const char* status) {
     printf("END-NBTPM-MANUAL-REGISTRATION\n");
 #else
     printf("END-NBTPM-MANUAL-DISCOVERY\n");
+#endif
 #endif
     fflush(stdout);
     // Process termination closes the DSI subscription. No unsafe C++ teardown of a live callback.
@@ -123,10 +207,15 @@ void* deadline(void*) {
     for (;;) {
         nanosleep(&pause, 0);
         if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) finish("clock_failed");
-        if (now.tv_sec - start.tv_sec >= 20) {
-#if NBTPM_VERSION_QUERY || NBTPM_LOAD_QUERY
-            releaseClient();
+        if (now.tv_sec - start.tv_sec >=
+#if defined(NBTPM_REGISTERED_CHECK)
+            90
+#else
+            20
 #endif
+        ) {
+            // Only the DSI callback thread may send. A timer must never block in
+            // unregister; process termination leaves server cleanup unconfirmed.
             finish("timeout");
         }
     }
@@ -196,13 +285,18 @@ int versionRequest() {
     output.destroy(stream);return rc;
 }
 #elif NBTPM_LOAD_QUERY
-int loadRequest() {
+int pluginRequest(bool unloading) {
     uint32_t client;uint16_t destination=0,source=0;uint8_t instance=255;bool one=false;
     pthread_mutex_lock(&lock);
     client=registeredClient;source=registeredDevice;one=targets.size()==1;
     if(one){destination=targets[0].address;instance=targets[0].instance;}
+#if defined(NBTPM_REGISTERED_CHECK)
+    one=one && comm==1 && (unloading?(!unloadSubmitted && !loadSubmitted):
+        (unloadSeen && unloadSendRc==0 && unloadOperation==13 && unloadResult==0 && trialRenewed &&
+         !loadSubmitted && destination==unloadSource && source==unloadDestination));
+#endif
     pthread_mutex_unlock(&lock);
-    std::vector<uint8_t> p=one?npm::manual::loadQuery(client,destination,source,instance):std::vector<uint8_t>();
+    std::vector<uint8_t> p=one?(unloading?npm::manual::unloadQuery(client,destination,source,instance):npm::manual::loadQuery(client,destination,source,instance)):std::vector<uint8_t>();
     if(p.empty())return -997;
     uint64_t storage[0x200/8]={0};void* stream=storage;
     char* c=static_cast<char*>(clientObject);
@@ -212,13 +306,43 @@ int loadRequest() {
     const uint8_t* s=static_cast<const uint8_t*>(stream);
     int rc=-998;
     if(!npm::manual::le32(s+0x50) && npm::manual::le32(s+8)==p.size()){
-        pthread_mutex_lock(&lock);loadSubmitted=true;pthread_mutex_unlock(&lock);
-        rc=output.send(stream,-1);
+        stage(unloading?"unload_permission":"load_permission");
+#if defined(NBTPM_REGISTERED_CHECK)
+        if(unloading){
+            try{registeredTrial->begin();pthread_mutex_lock(&lock);journalWritten=true;pthread_mutex_unlock(&lock);}
+            catch(const std::exception& e){fprintf(stderr,"Registered start refused: %.400s\n",e.what());output.destroy(stream);return -996;}
+        }
+#else
+        if(unloading){output.destroy(stream);return -996;}
+#endif
+        if(!unloading && !checkLoadPermission())rc=-996;
+        else {
+#if defined(NBTPM_REGISTERED_CHECK)
+            if(!unloading){
+                try{registeredTrial->handoff();}
+                catch(const std::exception& e){fprintf(stderr,"Registered handoff refused: %.400s\n",e.what());output.destroy(stream);return -996;}
+            }
+#endif
+            stage(unloading?"unload_request":"load_request");
+            pthread_mutex_lock(&lock);
+#if defined(NBTPM_REGISTERED_CHECK)
+            if(unloading)unloadSubmitted=true;
+            else loadSubmitted=true;
+#else
+            loadSubmitted=true;
+#endif
+            pthread_mutex_unlock(&lock);
+            rc=output.send(stream,-1);
+        }
     }
-    fprintf(stderr,"DSI load transport: request=2 sequence=%u bytes=%u stream_error=%u send_rc=%d\n",
-            unsigned(loadSequence),unsigned(npm::manual::le32(s+8)),unsigned(npm::manual::le32(s+0x50)),rc);
+    fprintf(stderr,"DSI %s transport: request=2 sequence=%u bytes=%u stream_error=%u send_rc=%d\n",
+            unloading?"unload":"load",unsigned(loadSequence),unsigned(npm::manual::le32(s+8)),unsigned(npm::manual::le32(s+0x50)),rc);
     output.destroy(stream);return rc;
 }
+int loadRequest(){return pluginRequest(false);}
+#if defined(NBTPM_REGISTERED_CHECK)
+int unloadRequest(){return pluginRequest(true);}
+#endif
 #endif
 #endif
 void __attribute__((noreturn)) rejectPayload(const char* status, uint32_t id, const uint8_t* p, size_t n) {
@@ -270,11 +394,18 @@ void data(void* self, void* stream) {
         if(again)finish("duplicate_registration");
         stage("info_subscribe");
         api.notify(self,0x80000001U);
+#if defined(NBTPM_REGISTERED_CHECK)
+        stage("unload_request");int rc=unloadRequest();
+        pthread_mutex_lock(&lock);unloadSendRc=rc;pthread_mutex_unlock(&lock);
+        if(rc!=0){releaseClient();finish(rc==-996?"permission_denied":"unload_send_failed");}
+        stage("unload_reply");
+#else
         stage("load_request");
         int rc=loadRequest();
         pthread_mutex_lock(&lock);loadSendRc=rc;pthread_mutex_unlock(&lock);
-        if(rc!=0){releaseClient();finish("load_send_failed");}
+        if(rc!=0){releaseClient();finish(rc==-996?"permission_denied":"load_send_failed");}
         stage("load_reply");
+#endif
         return;
 #else
         stage("unregister_client");
@@ -312,6 +443,32 @@ void data(void* self, void* stream) {
     }
 #elif NBTPM_LOAD_QUERY
     if(id==0x80000001U){
+#if defined(NBTPM_REGISTERED_CHECK)
+        pthread_mutex_lock(&lock);
+        bool waitingUnload=unloadSubmitted && unloadSendRc==0 && !unloadSeen && !loadSubmitted && targets.size()==1;
+        npm::manual::Target unloadingTarget=waitingUnload?targets[0]:npm::manual::Target();
+        uint16_t unloadingOurs=registeredDevice;
+        pthread_mutex_unlock(&lock);
+        if(waitingUnload){
+            const uint8_t* raw=reinterpret_cast<const uint8_t*>(uintptr_t(view.address));
+            npm::manual::LoadView verdict=npm::manual::unloadStatus(view,raw,unloadingTarget,unloadingOurs);
+            if(verdict==npm::manual::LoadUnrelated)return;
+            pthread_mutex_lock(&lock);
+            unloadSeen=true;unloadOperation=raw[20];
+            unloadResult=verdict==npm::manual::LoadUnexpected?255:raw[20]==15?raw[32]:raw[34];
+            unloadSource=unloadingTarget.address;unloadDestination=unloadingOurs;
+            lastId=id;lastType=view.type;lastCapacity=view.capacity;lastSize=view.used;lastCursor=view.cursor;lastError=view.error;
+            pthread_mutex_unlock(&lock);
+            fprintf(stderr,"PluginUnload reply: operation=%u result=%u\n",unloadOperation,unloadResult);
+            if(verdict!=npm::manual::LoadAccepted){releaseClient();finish(verdict==npm::manual::LoadErrorSeen?"unload_error":verdict==npm::manual::LoadRefused?"unload_refused":"unexpected_payload");}
+            stage("renew_trial");
+            try{registeredTrial->afterUnload();pthread_mutex_lock(&lock);trialRenewed=true;pthread_mutex_unlock(&lock);}
+            catch(const std::exception& e){fprintf(stderr,"Registered trial handoff refused: %.400s\n",e.what());releaseClient();finish("permission_denied");}
+            int rc=loadRequest();pthread_mutex_lock(&lock);loadSendRc=rc;pthread_mutex_unlock(&lock);
+            if(rc!=0){releaseClient();finish(rc==-996?"permission_denied":"load_send_failed");}
+            stage("load_reply");return;
+        }
+#endif
         pthread_mutex_lock(&lock);
         bool ready=loadSubmitted && loadSendRc==0 && !loadSeen && targets.size()==1;
         bool again=loadSeen;
@@ -327,9 +484,12 @@ void data(void* self, void* stream) {
         const uint8_t* raw=reinterpret_cast<const uint8_t*>(uintptr_t(view.address));
         npm::manual::LoadView verdict=npm::manual::loadStatus(view,raw,target,ours);
         if(verdict==npm::manual::LoadUnrelated)return;
+        fprintf(stderr,"PluginLoad reply: operation=%u payload_hex=",unsigned(raw[20]));
+        for(size_t i=32;i<view.used && i<64;++i)fprintf(stderr,"%02x",unsigned(raw[i]));
+        fprintf(stderr,"\n");
         pthread_mutex_lock(&lock);
         loadSeen=true;loadOperation=raw&&view.used>20?raw[20]:0;
-        loadResult=raw&&view.used>34?raw[34]:255;
+        loadResult=verdict==npm::manual::LoadUnexpected?255:raw[20]==15?raw[32]:raw[34];
         loadSource=target.address;loadDestination=ours;
         lastId=id;lastType=view.type;lastCapacity=view.capacity;lastSize=view.used;lastCursor=view.cursor;lastError=view.error;
         pthread_mutex_unlock(&lock);
@@ -394,8 +554,12 @@ void pin(const char* path, const char* expected) {
 }
 }
 int main(int argc, char** argv) {
-#if NBTPM_LOAD_QUERY
-    if (argc != 2 || strcmp(argv[1],"load-check")) return 1;
+#if defined(NBTPM_REGISTERED_CHECK)
+    if(argc!=2 || strcmp(argv[1],"registered-start"))return 1;
+    bool permissionOnly=false;
+#elif NBTPM_LOAD_QUERY
+    if (argc != 2 || (strcmp(argv[1],"load-check") && strcmp(argv[1],"permission-check"))) return 1;
+    bool permissionOnly=!strcmp(argv[1],"permission-check");
 #elif NBTPM_VERSION_QUERY
     if (argc != 2 || strcmp(argv[1],"version-check")) return 1;
 #elif NBTPM_HAS_OUTPUT
@@ -411,6 +575,16 @@ int main(int argc, char** argv) {
     pthread_t timer;
     if (pthread_create(&timer,0,deadline,0)) return 1;
     try {
+#if defined(NBTPM_REGISTERED_CHECK)
+        stage("registered_preflight");registeredTrial=new npm::RegisteredStart(npm::Layout());
+#endif
+#if NBTPM_LOAD_QUERY
+        if(permissionOnly){
+            stage("load_permission");const npm::Layout diagnostic;
+            npm::describeOperationEnvironment(diagnostic.settingsRoot,diagnostic.root,std::cerr);
+            bool ready=checkLoadPermission();finish(ready?"permission_ready":permissionMissing?"permission_missing":"permission_denied");
+        }
+#endif
         stage("pin_dsi");
         pin("/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8","adec5e17c4f4f4826de2eeee2aa2f3c5bf27de7e8edc3e107b79fa2ca6a88c10");
         stage("pin_most");

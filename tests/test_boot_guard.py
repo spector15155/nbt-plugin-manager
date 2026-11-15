@@ -12,8 +12,9 @@ HANDOFF_DRIVER = r'''
 #include "hmi/start_guard.hpp"
 int main(int argc,char**argv) {
     try {
-        npm::need(argc==2,"TEST","root required");npm::Layout layout(argv[1]);
+        npm::need(argc==2 || argc==3,"TEST","root required");npm::Layout layout(argv[1]);
         if(npmApprovedHmiProfile(npm::deviceFingerprint(layout)))return 2;
+        if(argc==3)return npmguard::ready(layout,true,(long)time(NULL))?0:1;
         return npmguard::acquire(layout,true,(long)time(NULL)) ? 0 : 1;
     }catch(const std::exception&e){fprintf(stderr,"%s",e.what());return 1;}
 }
@@ -21,6 +22,30 @@ int main(int argc,char**argv) {
 
 
 class BootGuardTests(unittest.TestCase):
+    def test_capabilities_are_read_only_and_identify_the_shared_lock_protocol(self):
+        before={p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()}
+        self.assertEqual(self.run_guard("capabilities").strip(),"NBTPM-GUARD-2 settings-operation-lock")
+        self.assertEqual(before,{p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()})
+        self.assertFalse((self.base/"operation.lock").exists())
+
+    def test_read_only_permission_check_never_consumes_the_arm(self):
+        self.run_guard("arm");self.run_guard("gate")
+        before={p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()}
+        result=subprocess.run([str(self.hmi_guard),str(self.root),'ready'],capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(before,{p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()})
+
+    def test_read_only_check_denies_expired_permission_without_clearing_evidence(self):
+        self.run_guard("arm");self.run_guard("gate")
+        arm=self.base/"hmi-arm";checkpoint=self.base/"boot-attempt"
+        fingerprint=arm.read_text().split()[1];expired=int(time.time())-120
+        arm.write_text(f"NBTPM-HMI-1 {fingerprint} {expired}\n")
+        checkpoint.write_text(f"NBTPM-BOOT-ATTEMPT-1 {fingerprint} {expired}\n")
+        before={p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()}
+        result=subprocess.run([str(self.hmi_guard),str(self.root),'ready'],capture_output=True,text=True)
+        self.assertEqual(result.returncode,1,result.stderr)
+        self.assertEqual(before,{p.name:p.read_bytes() for p in self.base.iterdir() if p.is_file()})
+
     @classmethod
     def setUpClass(cls):
         cls.build = tempfile.TemporaryDirectory(prefix="npm-guard-build-")
@@ -81,7 +106,7 @@ class BootGuardTests(unittest.TestCase):
         self.assertEqual(len(fields[1]), 64)
         self.assertLessEqual(abs(int(fields[2]) - int(time.time())), 60)
         self.assertEqual(arm.stat().st_mode & 0o777, 0o600)
-        # Test-only explicit reviewed=true. The actual compiled firmware allowlist remains empty.
+        # Test-only reviewed=true; the synthetic firmware is absent from compiled trial profiles.
         result = subprocess.run([str(self.hmi_guard), str(self.root)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(arm.exists())
@@ -202,7 +227,7 @@ class BootGuardTests(unittest.TestCase):
 
     def test_shared_manager_lock_prevents_quarantine(self):
         import fcntl
-        with (self.root / "dev/shmem/nbtpm.lock").open("w") as lock:
+        with (self.base / "operation.lock").open("w") as lock:
             os.chmod(lock.name, 0o600)
             fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.run_guard("disable", 30)

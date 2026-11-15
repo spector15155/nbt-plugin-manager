@@ -7,7 +7,20 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = r'''
+#include "fs.hpp"
+#include <stdlib.h>
+// Test-only readlink result injection; production settings code has no override.
+ssize_t fixtureReadlink(const char* name,char* target,size_t size) {
+    const char* hex=getenv("NBTPM_TEST_LINK_HEX");
+    if(!hex)return ::readlink(name,target,size);
+    if(!strcmp(hex,"error")){errno=EIO;return -1;}
+    size_t bytes=strlen(hex)/2;
+    for(size_t i=0;i<bytes && i<size;++i){unsigned value=0;sscanf(hex+2*i,"%2x",&value);target[i]=(char)value;}
+    return bytes>size?size:bytes;
+}
+#define readlink fixtureReadlink
 #include "settings.hpp"
+#undef readlink
 #include <iostream>
 int main(int argc,char** argv) {
     try {
@@ -43,8 +56,10 @@ class SettingsTests(unittest.TestCase):
         (self.base / "device.conf").write_text("profile marker\n")
         (self.root / "var").symlink_to("/fs/sda1", target_is_directory=True)
 
-    def invoke(self, action="read", success=True):
-        result = subprocess.run([str(self.binary), str(self.root), action], text=True, capture_output=True)
+    def invoke(self, action="read", success=True, link_result=None):
+        env=os.environ.copy();env.pop("NBTPM_TEST_LINK_HEX",None)
+        if link_result is not None:env["NBTPM_TEST_LINK_HEX"]=link_result.hex() if isinstance(link_result,bytes) else link_result
+        result = subprocess.run([str(self.binary), str(self.root), action], text=True, capture_output=True,env=env)
         self.assertEqual(result.returncode, 0 if success else 1, result.stdout + result.stderr)
         return result
 
@@ -63,6 +78,27 @@ class SettingsTests(unittest.TestCase):
         (self.base / "device.conf").write_text("real var\n")
         self.assertEqual(self.invoke().stdout, "real var\n")
 
+    def test_observed_qnx_link_result_with_counted_nul_uses_only_the_same_physical_root(self):
+        # nbt-session-20261115-132250: return=9, bytes=2f66732f7364613100.
+        raw=bytes.fromhex("2f66732f7364613100")
+        self.assertEqual(self.invoke(link_result=raw).stdout,"profile marker\n")
+        self.invoke("write",link_result=raw)
+        self.assertEqual((self.base/"hmi-arm").read_text(),"test arm\n")
+
+    def test_counted_nul_does_not_allow_other_targets_or_trailing_bytes(self):
+        for raw in (b"/fs/sda0\0",b"/fs/sda1X",b"/fs/sda1/",b"/fs/sda\0",b"/fs/sda1\0\0",
+                    b"/fs/sda1\0/elsewhere",b"/fs/sda1"+b"X"*80,b"/fs/sda1\0"+b"X"*80):
+            with self.subTest(raw=raw):
+                error=self.invoke("write",False,link_result=raw).stderr
+                self.assertIn("Unexpected /var alias",error)
+                self.assertIn("bytes_hex="+raw[:64].hex(),error)
+                self.assertFalse((self.base/"hmi-arm").exists())
+
+    def test_readlink_error_remains_a_denial_with_errno(self):
+        result=self.invoke("write",False,link_result="error")
+        self.assertIn("readlink_result=-1 errno=",result.stderr)
+        self.assertFalse((self.base/"hmi-arm").exists())
+
     def test_general_path_guard_never_gains_symlink_exceptions(self):
         self.assertIn("Symlink rejected", self.invoke("strict", False).stderr)
 
@@ -71,6 +107,8 @@ class SettingsTests(unittest.TestCase):
             (self.root / "var").unlink()
             (self.root / "var").symlink_to(target, target_is_directory=True)
             self.assertIn("Unexpected /var alias", self.invoke(success=False).stderr)
+            error=self.invoke(success=False).stderr
+            self.assertIn("readlink_result=",error);self.assertIn("errno=",error);self.assertIn("bytes_hex=",error)
         self.assertFalse((self.base / "hmi-arm").exists())
 
     def test_nested_file_directory_and_volume_links_are_rejected(self):

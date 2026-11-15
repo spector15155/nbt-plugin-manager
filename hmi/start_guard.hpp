@@ -6,7 +6,7 @@
 namespace npmguard {
 // No BMW methods are called by this gate. A successful attempt stays latched permanently,
 // including after a clean shutdown: this is a one-shot lab trial, not an automatic retry.
-inline bool acquire(const npm::Layout& l, bool reviewedProfile, long now) {
+inline bool ready(const npm::Layout& l, bool reviewedProfile, long now, std::string* checkedFingerprint = 0) {
     if (!reviewedProfile) return false;
     std::string base = l.settings() + "/";
     if (npm::exists(base + "hmi-disabled") || npm::exists(base + "hmi-attempt")) return false;
@@ -26,6 +26,12 @@ inline bool acquire(const npm::Layout& l, bool reviewedProfile, long now) {
     if (!(boot >> bootMagic >> bootFingerprint >> bootIssued) || (boot >> extra) ||
         bootMagic != "NBTPM-BOOT-ATTEMPT-1" || bootFingerprint != fingerprint || bootIssued != issued ||
         fingerprint != npm::deviceFingerprint(l)) return false;
+    if (checkedFingerprint) *checkedFingerprint = fingerprint;
+    return true;
+}
+inline bool acquire(const npm::Layout& l, bool reviewedProfile, long now) {
+    std::string fingerprint;
+    if (!ready(l, reviewedProfile, now, &fingerprint)) return false;
     npm::writeNew(l.settingsRoot.file("hmi-attempt"), fingerprint + "\n"); // Recheck pinned root; O_EXCL, failure denies startup.
     sync();
     if (unlink(l.settingsRoot.file("hmi-arm").c_str()) != 0) return false;

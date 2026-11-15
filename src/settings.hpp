@@ -36,8 +36,23 @@ public:
         std::string physical;
         if (S_ISLNK(alias.st_mode)) {
             need(alias.st_uid == geteuid(), "PM025", "Untrusted system alias owner");
-            char target[64]; ssize_t n = readlink(logical.c_str(), target, sizeof(target));
-            need(n == 8 && std::string(target, 8) == "/fs/sda1", "PM025", "Unexpected /var alias target");
+            char target[64] = {0}; errno = 0;
+            ssize_t n = readlink(logical.c_str(), target, sizeof(target));
+            int linkError = n < 0 ? errno : 0;
+            // This HU returns the exact link text plus one counted NUL (9 bytes).
+            // Accept that representation as well as POSIX's 8 bytes; no other target.
+            bool knownAlias = (n == 8 || (n == 9 && target[8] == '\0')) &&
+                memcmp(target, "/fs/sda1", 8) == 0;
+            if (!knownAlias) {
+                std::ostringstream detail;
+                detail << "Unexpected /var alias target: readlink_result=" << n << " errno=" << linkError << " bytes_hex=";
+                const char* digits = "0123456789abcdef";
+                for (ssize_t i = 0; i < n && i < (ssize_t)sizeof(target); ++i) {
+                    unsigned char c = (unsigned char)target[i]; detail << digits[c >> 4] << digits[c & 15];
+                }
+                if (n >= (ssize_t)sizeof(target)) detail << " truncated=1";
+                throw Error("PM025", detail.str());
+            }
             physical = root + "/fs/sda1";
             volume = directory(physical);
         } else {

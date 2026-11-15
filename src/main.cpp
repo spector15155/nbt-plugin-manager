@@ -2,6 +2,7 @@
 #include "engine.hpp"
 #include "writable.hpp"
 #include "volume.hpp"
+#include "operation_lock.hpp"
 #if !defined(NBTPM_HOST) && !defined(NBTPM_LAB)
 #error The mutating manager is lab-only. Build nbtpm-inspect for diagnostics.
 #endif
@@ -16,12 +17,6 @@ using namespace npm;
 static Layout layout;
 static std::string ram() { return layout.root + "/dev/shmem/nbtpm"; }
 static std::string statusFile() { return layout.settingsRoot.file("status"); }
-static void lockManager() {
-    int fd = open((ram() + ".lock").c_str(), O_RDWR | O_CREAT, 0600);
-    struct flock lock; memset(&lock, 0, sizeof(lock)); lock.l_type = F_WRLCK; lock.l_whence = SEEK_SET;
-    need(fd >= 0 && fcntl(fd, F_SETLK, &lock) == 0, "PM016", "Another manager operation is active");
-    // Remains open for this process's lifetime. No network listener or resident daemon.
-}
 static bool processAlive(int pid) { return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM); }
 static void stopped(const std::string& id) {
 #ifndef NBTPM_HOST
@@ -168,6 +163,7 @@ int main(int argc, char** argv) {
 #endif
         need(argc >= 2, "PM005", "Commands: fingerprint, inventory, plan ACTION ARG, apply ACTION ARG TOKEN, recover TOKEN, ui ACTION");
         std::string command = argv[1];
+        if(command == "capabilities"){puts("NBTPM-MANAGER-2 settings-operation-lock");return 0;}
         if (command == "fingerprint") { printf("%s\n", deviceFingerprint(layout).c_str()); return 0; }
         if (command == "inventory") {
             std::vector<std::string> plugins = entries(layout.plugins);
@@ -177,7 +173,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        lockManager();
+        OperationLock operation(layout.settingsRoot);
         if (command == "plan") {
             need(argc == 4, "PM005", "plan ACTION ARG"); rebootGate(); Plan p = plan(layout, argv[2], argv[3]);
             printf("%s\nConfirm token: %s\n", p.summary.c_str(), p.token.c_str()); return 0;

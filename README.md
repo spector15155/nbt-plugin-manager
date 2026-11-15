@@ -2,7 +2,7 @@
 
 Experimental plugin manager for NBT Evo ID5/ID6. Builds independently with QNX SDP 6.5.
 
-**The default release is read-only diagnostics.** The package manager and HMI are lab-only, have not been validated on hardware, and must not be installed on a working HU without a tested recovery path. The HMI firmware allowlist is empty.
+**The default release is read-only diagnostics.** The package manager and HMI are lab-only. Native UI startup and recovery remain unqualified. The compiled firmware list contains an explicit trial profile; a matching fingerprint alone does not verify startup or recovery. A private expiring one-shot permission is also required.
 
 ## Build
 
