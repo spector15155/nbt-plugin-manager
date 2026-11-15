@@ -54,5 +54,13 @@ inline const char* presence(const Observation& o){
     if(o.processStable && o.mapsStable && !o.first.unresolved && !o.second.unresolved)return "not_observed";
     return "unknown";
 }
+inline void describe(const Observation& o,const char* phase){
+    fprintf(stderr,"NBTPM-MODULE-CHECK-1 phase=%s pid=%u start_ns=%llu after_pid=%u after_start_ns=%llu process_stable=%u maps_stable=%u presence=%s\n",
+        phase,o.before.pid,(unsigned long long)o.before.started,o.after.pid,(unsigned long long)o.after.started,o.processStable?1:0,o.mapsStable?1:0,presence(o));
+    const Snapshot* snapshots[]={&o.first,&o.second};
+    for(unsigned i=0;i<2;++i){const Snapshot& s=*snapshots[i];fprintf(stderr,"snapshot=%u maps=%u elf=%u resolved=%u unresolved=%u path_matches=%u inode_matches=%u digest=%s\n",
+        i+1,s.total,s.elf,s.resolved,s.unresolved,s.pathMatches,s.inodeMatches,s.digest.c_str());}
+    fprintf(stderr,"executable=%s after_executable=%s\n",o.executable.c_str(),o.executableAfter.c_str());
+}
 } }
 #endif

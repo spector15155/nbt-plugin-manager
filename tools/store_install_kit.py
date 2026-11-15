@@ -30,6 +30,7 @@ def build():
     header = '#ifndef NBTPM_STORE_INSTALL_PINS_HPP\n#define NBTPM_STORE_INSTALL_PINS_HPP\nnamespace npm {\n'
     header += f'const char* const storeKitDigest="{digest}";\n'
     header += 'const char* const storeNames[]={'+','.join(json.dumps(n) for n in NAMES)+'};\n'
+    header += 'const unsigned storeSizes[]={'+','.join(str(len(files[n])) for n in NAMES)+'};\n'
     header += 'const char* const storeHashes[]={'+','.join(json.dumps(hashlib.sha256(files[n]).hexdigest()) for n in NAMES)+'};\n}\n#endif\n'
     (ROOT/'src/store_install_pins.hpp').write_text(header, newline='\n')
     print('Store 0.1.3-dev:', digest, output)

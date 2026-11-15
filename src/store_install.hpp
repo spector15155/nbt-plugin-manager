@@ -5,6 +5,7 @@
 #include "operation_lock.hpp"
 #include "store_baseline.hpp"
 #include "volume.hpp"
+#include "ram_payload.hpp"
 #ifdef __QNX__
 #include <spawn.h>
 #include <sys/wait.h>
@@ -38,9 +39,9 @@ private:
     std::string privateText(const std::string& p,unsigned limit) const {
         trusted(p,limit);struct stat s=regular(p,limit);need((s.st_mode&07777)==0600,"PM029","Expected private state");return read(p,limit);
     }
-    void stopChecks() const {
+    void stopChecks(bool earlyPreparation=false) const {
         const char* stops[]={"hmi-disabled","volume-uncertain","hmi-arm"};
-        for(unsigned i=0;i<3;++i)absent(state(stops[i]));
+        for(unsigned i=0;i<3;++i)if(!earlyPreparation || i!=1)absent(state(stops[i]));
         absent(l.state+"/pending");absent(l.state+"-plugin.lock");
         absent(state("registered-start.next-checkpoint"));absent(state("store-unload-attempt"));
         absent(parent(l.settings())+"/nbtpm-bootstrap.lock");
@@ -59,19 +60,22 @@ private:
         uint64_t observed=inactive(pid,started,dev,ino);need(observed!=0 && (!started || observed==started),"PM029","HMI changed; restart the operation without replaying a trial");started=observed;
     }
     void staged() const {
-        for(unsigned i=0;i<9;++i){trusted(uploaded(i),2*1024*1024);need(sha(uploaded(i))==storeHashes[i],"PM029","Uploaded store differs from the APK-pinned kit");}
-        need(read(uploaded(1),4096).find("<autoStart>no</autoStart>")!=std::string::npos,"PM029","Autostart must be off");
+        for(unsigned i=0;i<9;++i){
+            std::string data=verifiedRamPayload(l.root,operation,storeNames[i],storeHashes[i],storeSizes[i]);
+            if(i==1)need(data.find("<autoStart>no</autoStart>")!=std::string::npos,"PM029","Autostart must be off");
+        }
     }
     void mountApp(bool rw) const {
 #ifdef __QNX__
-        for(unsigned form=0;form<2;++form){
-            char* separate[]={(char*)"/bin/mount",(char*)"-o",(char*)"remount",rw?(char*)"rw":(char*)"ro",(char*)"/fs/sda0",0};
-            char* combined[]={(char*)"/bin/mount",(char*)"-o",rw?(char*)"remount,rw":(char*)"remount,ro",(char*)"/fs/sda0",0};
-            char** args=form?combined:separate;
+        {
+            // QNX mount uses -u for update and -w/-r for the desired mode.
+            // Never fall back to a new mount, '/', another volume or unmount.
+            char* args[]={(char*)"/bin/mount",rw?(char*)"-uw":(char*)"-ur",(char*)"/fs/sda0",0};
             pid_t child;need(posix_spawn(&child,args[0],0,0,args,environ)==0,"PM010","Cannot run fixed application remount");
             int result=0;pid_t got;do{got=waitpid(child,&result,0);}while(got<0 && errno==EINTR);
             need(got==child && WIFEXITED(result),"PM010","Remount completion unknown");
             struct statvfs flags;need(statvfs((l.root+"/fs/sda0").c_str(),&flags)==0,"PM010","Cannot inspect remount result");
+            fprintf(stderr,"NBTPM-APP-MOUNT-1 mode=%s exit=%d flags=%lu readonly=%u\n",rw?"rw":"ro",WEXITSTATUS(result),(unsigned long)flags.f_flag,unsigned(bool(flags.f_flag&ST_RDONLY)));
             if(bool(flags.f_flag&ST_RDONLY)==!rw)return;
         }
         // The observed filesystem flags, not the utility exit code, are decisive.
@@ -84,6 +88,76 @@ private:
     void beforePublication(){
         stopChecks();processCheck();need(deviceFingerprint(l)==fp,"PM029","Firmware changed");
         if(fresh){absent(plugin);absent(l.state);}else checkOld();
+    }
+    static void preparationDirectory(const std::string& p,bool allow755){
+        path(p,true);struct stat s;
+        need(lstat(p.c_str(),&s)==0 && S_ISDIR(s.st_mode) && s.st_uid==geteuid() &&
+             ((s.st_mode&07777)==0700 || (allow755 && (s.st_mode&07777)==0755)),"PM029","Untrusted preparation directory: "+p);
+    }
+    void preparedCopies(const std::string& folder,unsigned first,unsigned end,bool previous) const {
+        preparationDirectory(folder,!previous);
+        std::vector<std::string> expected;
+        for(unsigned i=first;i<end;++i)expected.push_back(storeNames[i]);
+        std::sort(expected.begin(),expected.end());std::vector<std::string> actual=entries(folder);
+        fprintf(stderr,"NBTPM-PREPARATION-1 directory=%s files=%u expected=%u\n",folder.c_str(),unsigned(actual.size()),unsigned(expected.size()));
+        need(actual==expected,"PM029","Incomplete or unexpected preparation files: "+folder);
+        for(unsigned i=first;i<end;++i){
+            std::string file=folder+"/"+storeNames[i];trusted(file,2*1024*1024);struct stat s=regular(file,2*1024*1024);
+            mode_t mode=previous?0600:((i==0 || (i>=5 && i<=7))?0755:(i==8?0600:0644));
+            need((s.st_mode&07777)==mode,"PM029","Unexpected preparation permissions: "+file);
+            std::string digest=sha(file);bool matches=digest==(previous?previousStoreHashes[i]:storeHashes[i]);
+            fprintf(stderr,"NBTPM-PREPARATION-1 file=%s size=%lu sha256=%s pinned=%u\n",file.c_str(),(unsigned long)s.st_size,digest.c_str(),unsigned(matches));
+            need(matches,"PM029","Preparation copy differs from the pinned kit: "+file);
+        }
+    }
+    bool checkedPreparation(const std::string& oldTx) const {
+        path(oldTx);if(!exists(oldTx))return false;
+        preparationDirectory(oldTx,false);
+        std::vector<std::string> expected;expected.push_back("new-helper");expected.push_back("new-plugin");expected.push_back("old-helper");
+        std::vector<std::string> actual=entries(oldTx);
+        fprintf(stderr,"NBTPM-PREPARATION-1 root=%s entries=%u expected=3\n",oldTx.c_str(),unsigned(actual.size()));
+        need(actual==expected,"PM029","Incomplete or advanced preparation directory: "+oldTx);
+        preparedCopies(oldTx+"/new-plugin",0,5,false);preparedCopies(oldTx+"/new-helper",5,9,false);preparedCopies(oldTx+"/old-helper",5,9,true);
+        return true;
+    }
+    void archiveEarlyPreparation(){
+        if(!exists(state("store-install-attempt")) && !exists(history) && !exists(state("volume-uncertain")))return;
+        // Only an unchanged old installation and the sole preparing journal can
+        // qualify. Existing staging must be complete and match both pinned kits.
+        // Keep every record; never clear a trial, partial copy or published kit.
+        need(!fresh,"PM029","Fresh installation recovery is not qualified");
+        OperationLock recoveryLock(l.settingsRoot);
+        stopChecks(true);processCheck();checkOld();need(deviceFingerprint(l)==fp,"PM029","Firmware changed before preparation archival");
+        const char* markers[]={"boot-trial","boot-attempt","hmi-attempt"};
+        for(unsigned i=0;i<3;++i)need(privateText(state(markers[i]),4096)==oldState[i],"PM029","Previous trial changed before preparation archival");
+        need(privateText(l.configPath(),4096)=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM029","Device profile changed");
+        std::istringstream intent(privateText(state("store-install-attempt"),512));std::string magic,digest,oldOperation,extra;
+        need(bool(intent>>magic>>digest>>oldOperation) && !(intent>>extra) && magic=="NBTPM-STORE-INSTALL-1" && digest==storeKitDigest &&
+             oldOperation.size()==32 && oldOperation.find_first_not_of("0123456789abcdef")==std::string::npos && oldOperation!=operation,
+             "PM029","Unrecognized previous preparation intent");
+        std::string oldTx=l.root+"/fs/sda0/opt/nbtpm-store-"+oldOperation;
+        absent(tx);path(history,true);struct stat folder;
+        need(lstat(history.c_str(),&folder)==0 && S_ISDIR(folder.st_mode) && folder.st_uid==geteuid() && (folder.st_mode&07777)==0700,"PM029","Untrusted preparation journal directory");
+        std::vector<std::string> phases=entries(history);
+        need(phases.size()==1 && phases[0]=="preparing","PM029","Preparation advanced or journal is incomplete; no automatic recovery");
+        need(privateText(history+"/preparing",512)=="NBTPM-STORE-INSTALL-1\n"+oldOperation+"\n"+storeKitDigest+"\n" &&
+             privateText(state("volume-uncertain"),512)=="store-install "+oldOperation+"\n","PM029","Preparation records differ");
+        bool retained=checkedPreparation(oldTx);
+        // A complete isolated preparation plus the sole initial journal proves
+        // begin() could not return and no unload request could be sent. Restore
+        // RO only after validating that state; never use this for partial copies.
+        if(retained){sync();mountApp(false);}
+        confirmApplicationVolume(l.root+"/fs/sda0",true);
+        stopChecks(true);processCheck();checkOld();need(deviceFingerprint(l)==fp,"PM029","Firmware changed after preparation validation");
+        for(unsigned i=0;i<3;++i)need(privateText(state(markers[i]),4096)==oldState[i],"PM029","Previous trial changed after preparation validation");
+        if(retained)need(checkedPreparation(oldTx),"PM029","Preparation disappeared");else absent(oldTx);
+        std::string archive=l.settings()+"/store-aborted-"+oldOperation;absent(archive);
+        if(retained)writeNew(history+"/staging-retained",oldTx+"\n");
+        writeNew(history+"/aborted-before-unload","NBTPM-STORE-ABORT-1\n"+oldOperation+"\n"+storeKitDigest+"\n");sync();
+        need(fileRename(history,archive)==0,"PM029","Cannot preserve failed preparation journal");sync();
+        need(fileRename(state("store-install-attempt"),archive+"/attempt")==0,"PM029","Cannot preserve failed preparation intent");sync();
+        need(fileRename(state("volume-uncertain"),archive+"/volume-uncertain")==0,"PM029","Cannot preserve failed preparation volume record");sync();
+        fprintf(stderr,"NBTPM-STORE-ABORT-1 archived=%s old_files_verified=1 application_readonly=1 staging_retained=%u\n",archive.c_str(),unsigned(retained));
     }
 public:
     StoreInstall(const Layout& layout,const std::string& id,unsigned process,Inactive check):l(layout),pid(process),started(0),inactive(check),lock(0),operation(id),fresh(false),current(false),begun(false),published(false),handed(false){
@@ -100,8 +174,7 @@ public:
             need(exists(history+"/load-intent"),"PM029","Files match but the installation journal is incomplete; no retry");
             current=true;return;
         }
-        staged();stopChecks();processCheck();
-        absent(state("store-install-attempt"));absent(history);absent(tx);
+        staged();stopChecks(true);processCheck();absent(tx);
         fresh=!exists(plugin) && !exists(l.state);
         if(!fresh)checkOld();
         need(exists(l.plugins+"/NbtAad/NbtAad.manifest"),"PM029","Reviewed NbtAad layout required");
@@ -114,6 +187,7 @@ public:
             need(bool(previous>>magic>>previousFp>>issued) && !(previous>>extra) && magic=="NBTPM-BOOT-ATTEMPT-1" && previousFp==fp && issued>0 && issued<=2147483647L && issued<=(long)time(NULL),"PM029","Previous checkpoint identity differs");
             need(privateText(l.configPath(),4096)=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM029","Unexpected device profile");
         }
+        archiveEarlyPreparation();stopChecks();absent(state("store-install-attempt"));absent(history);
     }
     ~StoreInstall(){delete lock;}
     bool isCurrent() const{return current;}
@@ -124,7 +198,7 @@ public:
         confirmApplicationVolume(l.root+"/fs/sda0",true);
         struct statvfs space;need(statvfs((l.root+"/fs/sda0").c_str(),&space)==0 && space.f_frsize>0,"PM029","Cannot inspect installation space");
         uint64_t required=2*1024*1024;
-        for(unsigned i=0;i<9;++i)required+=uint64_t(regular(uploaded(i)).st_size)+(fresh?0:uint64_t(regular(installed(i)).st_size));
+        for(unsigned i=0;i<9;++i)required+=uint64_t(storeSizes[i])+(fresh?0:uint64_t(regular(installed(i)).st_size));
         need(uint64_t(space.f_bavail)>=((required+space.f_frsize-1)/space.f_frsize),"PM029","Insufficient free space for verified files and backup");
         struct statvfs settings;need(statvfs(parent(l.settings()).c_str(),&settings)==0 && !(settings.f_flag&ST_RDONLY),"PM029","Settings volume must be writable for the trial journal");
         if(!exists(l.settings()))directory(l.settings(),0700);
@@ -134,7 +208,7 @@ public:
         writeNew(state("volume-uncertain"),"store-install "+operation+"\n");sync();
         try {
             mountApp(true);directory(tx,0700);directory(tx+"/new-plugin",0755);directory(tx+"/new-helper",0755);
-            for(unsigned i=0;i<9;++i){std::string to=tx+(i<5?"/new-plugin/":"/new-helper/")+storeNames[i];copyFile(uploaded(i),to,(i==0 || (i>=5 && i<=7))?0755:(i==8?0600:0644));need(sha(to)==storeHashes[i],"PM029","Prepared store copy mismatch");}
+            for(unsigned i=0;i<9;++i){std::string to=tx+(i<5?"/new-plugin/":"/new-helper/")+storeNames[i];writeNew(to,verifiedRamPayload(l.root,operation,storeNames[i],storeHashes[i],storeSizes[i]),(i==0 || (i>=5 && i<=7))?0755:(i==8?0600:0644));need(sha(to)==storeHashes[i],"PM029","Prepared store copy mismatch");}
             if(!fresh){directory(tx+"/old-helper",0700);for(unsigned i=5;i<9;++i)copyFile(installed(i),tx+"/old-helper/"+storeNames[i],0600);}
             sync();mountApp(false);
         }catch(...){try{mountApp(false);}catch(...){}throw;}

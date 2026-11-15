@@ -81,6 +81,7 @@ npm::StoreUnload* registeredTrial=0;
 npm::StoreInstall* registeredTrial=0;
 uint64_t inactiveStore(unsigned pid,uint64_t started,uint64_t dev,uint64_t ino){
     npm::QnxProcess process(pid);npm::modules::Observation o=npm::modules::inspect(process,pid,dev,ino);
+    npm::modules::describe(o,"install-inactive");
     npm::need(!strcmp(npm::modules::presence(o),"not_observed") && (!started || started==o.before.started),"PM029","Store is loaded or HMI module coverage is incomplete. Restart HU normally, leave the store unopened and retry before any installation attempt.");
     return o.before.started;
 }

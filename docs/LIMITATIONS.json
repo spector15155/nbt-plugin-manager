@@ -238,5 +238,21 @@
     "enforcement": "APK 0.14.36 adds a separate confirmed unload-only experiment for the pinned firmware and complete known store kits. It requires a loaded positive stable module control and consumed native trial, journals before one correlated NpmManager/RO unload, and observes PID/start-time/module state for at least 20 seconds. It sends no load, arm, reset, remount or restart; unknown completion is not retried. The durable unload attempt blocks repeat tests and new file installation. Cleanup is restricted to legacy nbtpm-removed copies.",
     "exit_criteria": "Resolve in-flight dispatcher/callback and destructor/dlclose ordering; review actual HU results. Qualify safe stop/unload and a separate controlled reload before exposing normal plugin enable/disable. A 20-second observation or ResultAck alone is insufficient.",
     "validation": "tests/test_store_unload.py; Android tests/test_store_unload_probe.py and tests/test_old_version_cleanup.py; QNX and APK builds; local pinned firmware disassembly. No live unload has yet run on this HU. See docs/LIVE_UNLOAD.md."
+  },
+  {
+    "id": "PM031",
+    "title": "QNX RAM inputs use verified bytes rather than disk link-count semantics",
+    "status": "partial",
+    "enforcement": "APK 0.14.38 supports the captured root-owned 0600 RAM claim with links=2. Fixed installer RAM paths, regular/shared-memory type, private owner/mode, exact pinned sizes, operation claims, descriptor/path identity and SHA-256 are enforced. The RAM link/reference count is diagnostic and may change across open. RAM inputs and aliases are only read; publication creates new ordinary single-link files. Installed/settings restrictions remain unchanged.",
+    "exit_criteria": "Log nbt-session-20261115-223748.log.txt confirms all RAM payload checks passed. Subsequent native remount, publication and UI launch still need target verification. Retain exact claims/hashes and installed/settings rules.",
+    "validation": "tests/test_ram_payload.py; tests/test_store_install.py including pathname count 2/descriptor count 3, read-only RAM alias, independent destination inode and rejected installed-file hardlink; Android controller tests; QNX/APK builds. See docs/UI_UPGRADE.md."
+  },
+  {
+    "id": "PM032",
+    "title": "Only verified preparation failures before unload can be archived",
+    "status": "partial",
+    "enforcement": "APK 0.14.40 retains fixed QNX -uw/-ur application-volume updates and statvfs checks. Under the shared lock, archival requires unchanged old kit/firmware/trial/profile, inactive HMI and exactly matching intent/preparing/uncertainty records with no later phase. Staging must either be absent or contain exactly nine pinned new files and four pinned backup helpers, with trusted modes, owners and single-link metadata. Only a complete verified preparation permits restoring application RO mode; verification is mandatory. Old staging and all prior records are preserved. No trial/native-attempt reset or prepared/published replay. Partial, changed, advanced or interrupted archival state remains blocked.",
+    "exit_criteria": "Verify actual retained contents, native RO remount, archival and fresh transaction on this HU. Log 225130 confirms old staging exists and the 0.14.39 attempt stopped without DSI requests. Power-loss recovery remains unqualified.",
+    "validation": "tests/test_store_install.py covers absent/complete staging, preserved bytes, strict metadata/hash/phase eligibility, RO-query failure and archival failures. Android controller/log tests and QNX/APK builds. See docs/UI_UPGRADE.md."
   }
 ]

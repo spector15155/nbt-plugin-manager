@@ -40,3 +40,5 @@ Generated with `python tools/limitations.py`. Edit the JSON source, then regener
 | PM028 | Installed-plugin UI is a bounded, view-only preview | partial |
 | PM029 | The fixed store installer still needs target and interruption qualification | partial |
 | PM030 | Live store unload is an unqualified one-time experiment | partial |
+| PM031 | QNX RAM inputs use verified bytes rather than disk link-count semantics | partial |
+| PM032 | Only verified preparation failures before unload can be archived | partial |

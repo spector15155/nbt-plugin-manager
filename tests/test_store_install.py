@@ -7,6 +7,18 @@ DRIVER=r'''
 #include <unistd.h>
 inline void fixtureSync(){}
 #define sync fixtureSync
+#include "fs.hpp"
+static bool zeroRamLinks=false;
+static bool qnxRamLinks=false;
+int ramLstat(const char* p,struct stat* s){int rc=::lstat(p,s);if(!rc && strstr(p,"/dev/shmem/")){if(zeroRamLinks)s->st_nlink=0;if(qnxRamLinks)s->st_nlink=2;}return rc;}
+int ramFstat(int fd,struct stat* s){
+    int rc=::fstat(fd,s);char file[64],target[1024]={0};snprintf(file,sizeof(file),"/proc/self/fd/%d",fd);
+    ssize_t count=readlink(file,target,sizeof(target)-1);
+    if(!rc && count>0 && strstr(target,"/dev/shmem/")){if(zeroRamLinks)s->st_nlink=0;if(qnxRamLinks)s->st_nlink=3;}
+    return rc;
+}
+#define lstat ramLstat
+#define fstat ramFstat
 #include "store_install.hpp"
 #include <iostream>
 static std::string mode;
@@ -20,9 +32,14 @@ uint64_t inactive(unsigned,uint64_t start,uint64_t,uint64_t){
 int main(int argc,char**argv){
     if(argc!=3)return 2;
     mode=argv[2];
+    umask(0077); // Same private creation mask as the Android RAM launcher.
+    zeroRamLinks=mode=="ram-zero-links";
+    qnxRamLinks=mode=="ram-qnx-links";
     try{
         npm::StoreInstall install(npm::Layout(argv[1]),std::string(32,'a'),123,inactive);
         if(install.isCurrent()){std::cout<<"CURRENT\n";return 0;}
+        if(mode=="fail-prepare-mount"){setenv("NBTPM_FAIL","writable-readonly",1);setenv("NBTPM_FAIL_PATH","/fs/sda0",1);}
+        if(mode=="fail-prepared-readonly"){setenv("NBTPM_FAIL","readonly-query",1);setenv("NBTPM_FAIL_PATH","/fs/sda0",1);setenv("NBTPM_FAIL_NTH","2",1);}
         install.begin();
         if(mode=="prepare-only"){std::cout<<"PREPARED\n";return 0;}
         if(mode=="fail-publication"){setenv("NBTPM_FAIL","rename",1);setenv("NBTPM_FAIL_PATH","new-plugin",1);}
@@ -52,6 +69,7 @@ class StoreInstallTests(unittest.TestCase):
     (r/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NbtAad/NbtAad.manifest').write_text('stock')
     for name,data in self.new.items():
         p=r/('dev/shmem/npm-'+'a'*32+'-'+name);p.write_bytes(data);p.chmod(0o600)
+        claim=p.with_name(p.name+'.claim');claim.write_text('NBTPM-PROBE-1 '+'a'*32+' '+hashlib.sha256(data).hexdigest()+' '+str(len(data))+'\n');claim.chmod(0o600)
     if old:
         plugin=r/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager';plugin.mkdir();helper=r/'fs/sda0/opt/nbtpm';helper.mkdir()
         for name,data in self.old.items():
@@ -76,6 +94,109 @@ class StoreInstallTests(unittest.TestCase):
     r=self.fixture(False);self.run_install(r)
     self.assertTrue((r/'var/opt/nbtpm/device.conf').is_file());self.assertTrue((r/'var/opt/nbtpm/boot-attempt').is_file())
     self.assertIn(b'<autoStart>no</autoStart>',(r/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest').read_bytes())
+ def failed_preparation(self,r,complete=False):
+    self.run_install(r,'fail-prepared-readonly' if complete else 'fail-prepare-mount',False)
+    settings=r/'var/opt/nbtpm';history=settings/('store-install-'+self.digest[:16])
+    # Reproduce the previous app's distinct operation. The next attempt always
+    # uses a new random ID; all previous records must agree exactly.
+    for p in [settings/'store-install-attempt',settings/'volume-uncertain',history/'preparing']:
+        p.write_bytes(p.read_bytes().replace(b'a'*32,b'b'*32))
+    if complete:(r/('fs/sda0/opt/nbtpm-store-'+'a'*32)).rename(r/('fs/sda0/opt/nbtpm-store-'+'b'*32))
+    return settings,history
+ def test_mount_failure_before_staging_is_archived_without_resetting_old_trial(self):
+    r=self.fixture();settings,history=self.failed_preparation(r)
+    old_trial=(settings/'hmi-attempt').read_bytes();self.run_install(r)
+    archive=settings/('store-aborted-'+'b'*32)
+    self.assertTrue((archive/'preparing').is_file());self.assertTrue((archive/'attempt').is_file());self.assertTrue((archive/'volume-uncertain').is_file())
+    self.assertTrue((archive/'aborted-before-unload').is_file())
+    self.assertEqual((history/'previous-hmi-attempt').read_bytes(),old_trial)
+    self.assertTrue((history/'load-intent').is_file())
+ def test_complete_preparation_is_verified_preserved_and_not_reused(self):
+    r=self.fixture();settings,history=self.failed_preparation(r,True)
+    staging=r/('fs/sda0/opt/nbtpm-store-'+'b'*32)
+    old_trial=(settings/'hmi-attempt').read_bytes()
+    before={str(p.relative_to(staging)):p.read_bytes() for p in staging.rglob('*') if p.is_file()}
+    result=self.run_install(r)
+    self.assertIn('staging_retained=1',result.stderr)
+    self.assertEqual(before,{str(p.relative_to(staging)):p.read_bytes() for p in staging.rglob('*') if p.is_file()})
+    archive=settings/('store-aborted-'+'b'*32)
+    self.assertEqual((archive/'staging-retained').read_text(),str(staging)+'\n')
+    self.assertEqual((history/'previous-hmi-attempt').read_bytes(),old_trial)
+    self.assertTrue((history/'load-intent').is_file())
+ def test_complete_preparation_cannot_hide_modified_partial_or_advanced_state(self):
+    for case in ['corrupt-new','corrupt-backup','missing-file','extra-file','extra-dir','symlink','hardlink','permissions','unsafe-dir','phase','mount-failed','journal-write-failed']:
+        with self.subTest(case=case):
+            r=self.fixture();settings,history=self.failed_preparation(r,True)
+            staging=r/('fs/sda0/opt/nbtpm-store-'+'b'*32)
+            target=staging/'new-plugin/libNpmManager.so'
+            if case=='corrupt-new':target.write_bytes(b'bad')
+            elif case=='corrupt-backup':(staging/'old-helper/nbtpm').write_bytes(b'bad')
+            elif case=='missing-file':target.unlink()
+            elif case=='extra-file':(staging/'new-plugin/extra').write_text('extra')
+            elif case=='extra-dir':(staging/'old-plugin').mkdir()
+            elif case=='symlink':target.unlink();target.symlink_to(r/'fs/sda0/opt/nbtpm/nbtpm')
+            elif case=='hardlink':os.link(target,r/'extra-link')
+            elif case=='permissions':target.chmod(0o777)
+            elif case=='unsafe-dir':(staging/'new-plugin').chmod(0o777)
+            elif case=='phase':p=history/'prepared';p.write_text('advanced');p.chmod(0o600)
+            env=dict(os.environ)
+            if case=='mount-failed':env.update(NBTPM_FAIL='readonly-query',NBTPM_FAIL_PATH='/fs/sda0')
+            elif case=='journal-write-failed':env.update(NBTPM_FAIL='fsync',NBTPM_FAIL_PATH='staging-retained')
+            result=subprocess.run([str(self.binary),str(r),'normal'],env=env,capture_output=True,text=True,timeout=20)
+            self.assertEqual(result.returncode,1,result.stderr)
+            self.assertTrue((settings/'store-install-attempt').exists());self.assertTrue((settings/'volume-uncertain').exists())
+            self.assertFalse((settings/('store-aborted-'+'b'*32)).exists());self.assertFalse((settings/'hmi-arm').exists())
+            self.assertEqual((r/'fs/sda0/opt/nbtpm/nbtpm').read_bytes(),self.old['nbtpm'])
+ def test_partial_preparation_or_advanced_journal_is_never_archived(self):
+    for case in ['staging','phase','wrong-intent','wrong-volume','changed-kit','writable','lost-journal','lost-uncertainty','symlink']:
+        with self.subTest(case=case):
+            r=self.fixture();settings,history=self.failed_preparation(r)
+            if case=='staging':(r/('fs/sda0/opt/nbtpm-store-'+'b'*32)).mkdir()
+            elif case=='phase':p=history/'prepared';p.write_text('extra');p.chmod(0o600)
+            elif case=='wrong-intent':(settings/'store-install-attempt').write_text('wrong')
+            elif case=='wrong-volume':(settings/'volume-uncertain').write_text('other operation')
+            elif case=='changed-kit':(r/'fs/sda0/opt/nbtpm/nbtpm').write_text('changed')
+            elif case=='lost-journal':(history/'preparing').unlink()
+            elif case=='lost-uncertainty':(settings/'volume-uncertain').unlink()
+            elif case=='symlink':(history/'preparing').rename(history/'elsewhere');(history/'preparing').symlink_to(history/'elsewhere')
+            if case=='writable':
+                env={**os.environ,'NBTPM_FAIL':'readonly-writable','NBTPM_FAIL_PATH':'/fs/sda0'}
+                result=subprocess.run([str(self.binary),str(r),'normal'],env=env,capture_output=True,text=True,timeout=20)
+                self.assertEqual(result.returncode,1,result.stderr)
+            else:self.run_install(r,ok=False)
+            self.assertTrue((settings/'store-install-attempt').is_file());self.assertFalse((settings/('store-aborted-'+'b'*32)).exists())
+            self.assertFalse((settings/'hmi-arm').exists())
+ def test_interrupted_archival_keeps_a_stop_marker_and_blocks_another_attempt(self):
+    for kind,match in [('fsync','aborted-before-unload'),('rename','store-install-'+self.digest[:16]),('rename','store-install-attempt'),('rename','volume-uncertain')]:
+        with self.subTest(kind=kind,match=match):
+            r=self.fixture();settings,history=self.failed_preparation(r)
+            env={**os.environ,'NBTPM_FAIL':kind,'NBTPM_FAIL_PATH':match}
+            result=subprocess.run([str(self.binary),str(r),'normal'],env=env,capture_output=True,text=True,timeout=20)
+            self.assertEqual(result.returncode,1,result.stderr)
+            self.assertTrue((settings/'store-install-attempt').exists() or (settings/'volume-uncertain').exists())
+            self.run_install(r,ok=False);self.assertFalse((settings/'hmi-arm').exists())
+            self.assertEqual((r/'fs/sda0/opt/nbtpm/nbtpm').read_bytes(),self.old['nbtpm'])
+ def test_zero_link_ram_objects_pass_only_the_private_claimed_payload_path(self):
+    r=self.fixture();self.run_install(r,'ram-zero-links')
+    self.assertEqual((r/'fs/sda0/opt/nbtpm/nbtpm').read_bytes(),self.new['nbtpm'])
+ def test_wrong_ram_claim_and_nonprivate_ram_are_refused(self):
+    for kind in ['claim','permissions']:
+        r=self.fixture();p=r/('dev/shmem/npm-'+'a'*32+'-libNpmManager.so')
+        if kind=='claim':p.with_name(p.name+'.claim').write_text('wrong operation\n')
+        elif kind=='permissions':p.chmod(0o644)
+        self.run_install(r,ok=False);self.assertFalse((r/'var/opt/nbtpm/store-install-attempt').exists())
+ def test_qnx_two_link_objects_and_open_reference_changes_are_supported(self):
+    r=self.fixture();self.run_install(r,'ram-qnx-links')
+    self.assertEqual((r/'fs/sda0/opt/nbtpm/nbtpm').read_bytes(),self.new['nbtpm'])
+ def test_ram_alias_is_only_read_and_destination_is_a_new_single_link_file(self):
+    r=self.fixture();source=r/('dev/shmem/npm-'+'a'*32+'-libNpmManager.so');alias=r/'dev/shmem/other-link';os.link(source,alias)
+    before=alias.read_bytes();self.run_install(r)
+    destination=r/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/libNpmManager.so'
+    self.assertEqual(alias.read_bytes(),before);self.assertEqual(destination.read_bytes(),before)
+    self.assertEqual(destination.stat().st_nlink,1);self.assertNotEqual(destination.stat().st_ino,source.stat().st_ino)
+ def test_installed_file_hardlinks_still_block_the_upgrade(self):
+    r=self.fixture();os.link(r/'fs/sda0/opt/nbtpm/nbtpm',r/'installed-alias');self.run_install(r,ok=False)
+    self.assertFalse((r/'var/opt/nbtpm/store-install-attempt').exists())
  def test_same_version_is_no_op_and_does_not_rearm(self):
     r=self.fixture();self.run_install(r);settings=r/'var/opt/nbtpm';arm=(settings/'hmi-arm').read_bytes();self.assertIn('CURRENT',self.run_install(r).stdout);self.assertEqual((settings/'hmi-arm').read_bytes(),arm)
  def test_mapped_unresolved_and_changed_process_cannot_publish(self):

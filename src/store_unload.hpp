@@ -32,7 +32,9 @@ class StoreUnload {
     }
     static bool complete(const modules::Observation& o){return o.processStable && o.mapsStable && !o.first.unresolved && !o.second.unresolved;}
     void loaded(){
-        modules::Observation o=snapshot();need(complete(o) && !strcmp(modules::presence(o),"present") && (!started || started==o.before.started),"PM030","A stable, fully resolved loaded store is required for this test");
+        modules::Observation o=snapshot();modules::describe(o,"unload-loaded");
+        need(complete(o) && (!started || started==o.before.started),"PM030","HMI identity or module coverage is incomplete/changed; no unload sent");
+        need(!strcmp(modules::presence(o),"present"),"PM030","The store library is not loaded. Start the store before a live unload test; no unload sent");
         pthread_mutex_lock(&observationLock);started=o.before.started;pthread_mutex_unlock(&observationLock);
     }
     void verify(){
@@ -75,6 +77,7 @@ public:
         try {
             for(;;){
                 modules::Observation o=snapshot();
+                if(!complete(o) || o.before.started!=started || o.after.started!=started)modules::describe(o,"unload-after");
                 pthread_mutex_lock(&observationLock);afterPid=o.after.pid;afterStarted=o.after.started;pthread_mutex_unlock(&observationLock);
                 need(complete(o) && o.before.started==started && o.after.started==started,"PM030","HMI identity or map coverage changed after unload");
                 pthread_mutex_lock(&observationLock);mappingAfter=modules::presence(o);++samples;pthread_mutex_unlock(&observationLock);
