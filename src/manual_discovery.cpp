@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Separate process. Default build subscribes only. Registration sends DSI requests
-// F and 10. The version build adds one HMIVersionInfo Get and one information
-// subscription; it does not walk the version-string list or load a plugin.
-#if defined(NBTPM_VERSION_CHECK)
+// F and 10. The version build sends one HMIVersionInfo Get. The load build sends
+// one NpmManager PluginLoad. Neither changes autostart or retries.
+#if defined(NBTPM_LOAD_CHECK)
+#define NBTPM_HAS_OUTPUT 1
+#define NBTPM_VERSION_QUERY 0
+#define NBTPM_LOAD_QUERY 1
+#elif defined(NBTPM_VERSION_CHECK)
 #define NBTPM_HAS_OUTPUT 1
 #define NBTPM_VERSION_QUERY 1
+#define NBTPM_LOAD_QUERY 0
 #elif defined(NBTPM_REGISTRATION_CHECK)
 #define NBTPM_HAS_OUTPUT 1
 #define NBTPM_VERSION_QUERY 0
+#define NBTPM_LOAD_QUERY 0
 #else
 #define NBTPM_HAS_OUTPUT 0
 #define NBTPM_VERSION_QUERY 0
+#define NBTPM_LOAD_QUERY 0
 #endif
 #include "fs.hpp"
 #include "manual_protocol.hpp"
@@ -33,13 +40,21 @@ const int registrationSequence=0x4e504d31;
 bool registrationSent=false,registrationSeen=false,unregisterSent=false;
 uint32_t registeredClient=0xffffffffU;uint16_t registeredDevice=0;
 int registrationSendRc=-999,unregisterSendRc=-999;
+#if NBTPM_VERSION_QUERY || NBTPM_LOAD_QUERY
+void releaseClient();
+#endif
 #if NBTPM_VERSION_QUERY
 const int versionSequence=0x4e504d32;
 bool versionSubmitted=false,versionSeen=false;
 int versionSendRc=-999;unsigned versionOperation=0;
 uint16_t versionSource=0,versionDestination=0;
 int versionRequest();
-void releaseClient();
+#elif NBTPM_LOAD_QUERY
+const int loadSequence=0x4e504d33;
+bool loadSubmitted=false,loadSeen=false;
+int loadSendRc=-999;unsigned loadOperation=0,loadResult=255;
+uint16_t loadSource=0,loadDestination=0;
+int loadRequest();
 #endif
 int registrationRequest(bool remove);
 #endif
@@ -53,7 +68,9 @@ const char* currentStage = "preflight";
 void stage(const char* value) { pthread_mutex_lock(&lock); currentStage=value; pthread_mutex_unlock(&lock); }
 void __attribute__((noreturn)) finish(const char* status) {
     pthread_mutex_lock(&lock);
-#if NBTPM_VERSION_QUERY
+#if NBTPM_LOAD_QUERY
+    printf("NBTPM-MANUAL-LOAD-1\n");
+#elif NBTPM_VERSION_QUERY
     printf("NBTPM-MANUAL-VERSION-1\n");
 #elif NBTPM_HAS_OUTPUT
     printf("NBTPM-MANUAL-REGISTRATION-1\n");
@@ -66,7 +83,13 @@ void __attribute__((noreturn)) finish(const char* status) {
     printf("last_id=%u\nlast_type=%u\nlast_capacity=%u\nlast_size=%u\nlast_cursor=%u\nlast_error=%u\ntargets=%u\n",
            unsigned(lastId),unsigned(lastType),unsigned(lastCapacity),unsigned(lastSize),unsigned(lastCursor),unsigned(lastError),unsigned(targets.size()));
     for (size_t i = 0; i < targets.size(); ++i) printf("target=%u,%u\n", unsigned(targets[i].address), unsigned(targets[i].instance));
-#if NBTPM_VERSION_QUERY
+#if NBTPM_LOAD_QUERY
+    printf("registration_requests=%u\nregistration_sequence=%u\nregistration_send_rc=%d\nregistration_seen=%u\nregistered_client=%u\nregistered_device=%u\nunregister_requests=%u\nunregister_send_rc=%d\nmost_messages_requested=%u\nload_requests=%u\nload_send_rc=%d\nload_seen=%u\nload_operation=%u\nload_result=%u\nload_source=%u\nload_destination=%u\n",
+           registrationSent?1:0,unsigned(registrationSequence),registrationSendRc,registrationSeen?1:0,
+           unsigned(registeredClient),unsigned(registeredDevice),unregisterSent?1:0,unregisterSendRc,
+           loadSubmitted?1:0,loadSubmitted?1:0,loadSendRc,loadSeen?1:0,loadOperation,loadResult,
+           unsigned(loadSource),unsigned(loadDestination));
+#elif NBTPM_VERSION_QUERY
     printf("registration_requests=%u\nregistration_sequence=%u\nregistration_send_rc=%d\nregistration_seen=%u\nregistered_client=%u\nregistered_device=%u\nunregister_requests=%u\nunregister_send_rc=%d\nmost_messages_requested=%u\nversion_requests=%u\nversion_send_rc=%d\nversion_seen=%u\nversion_operation=%u\nversion_source=%u\nversion_destination=%u\n",
            registrationSent?1:0,unsigned(registrationSequence),registrationSendRc,registrationSeen?1:0,
            unsigned(registeredClient),unsigned(registeredDevice),unregisterSent?1:0,unregisterSendRc,
@@ -77,8 +100,13 @@ void __attribute__((noreturn)) finish(const char* status) {
            registrationSent?1:0,unsigned(registrationSequence),registrationSendRc,registrationSeen?1:0,
            unsigned(registeredClient),unsigned(registeredDevice),unregisterSent?1:0,unregisterSendRc);
 #endif
-    printf("load_requests=0\npersistent_writes_requested=0\nstartup_approved=0\n");
-#if NBTPM_VERSION_QUERY
+#if !NBTPM_LOAD_QUERY
+    printf("load_requests=0\n");
+#endif
+    printf("persistent_writes_requested=0\nstartup_approved=0\n");
+#if NBTPM_LOAD_QUERY
+    printf("END-NBTPM-MANUAL-LOAD\n");
+#elif NBTPM_VERSION_QUERY
     printf("END-NBTPM-MANUAL-VERSION\n");
 #elif NBTPM_HAS_OUTPUT
     printf("END-NBTPM-MANUAL-REGISTRATION\n");
@@ -96,7 +124,7 @@ void* deadline(void*) {
         nanosleep(&pause, 0);
         if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) finish("clock_failed");
         if (now.tv_sec - start.tv_sec >= 20) {
-#if NBTPM_VERSION_QUERY
+#if NBTPM_VERSION_QUERY || NBTPM_LOAD_QUERY
             releaseClient();
 #endif
             finish("timeout");
@@ -132,7 +160,7 @@ int registrationRequest(bool remove) {
             remove?16:15,unsigned(registrationSequence),unsigned(npm::manual::le32(s+8)),unsigned(npm::manual::le32(s+0x50)),rc);
     output.destroy(stream);return rc;
 }
-#if NBTPM_VERSION_QUERY
+#if NBTPM_VERSION_QUERY || NBTPM_LOAD_QUERY
 void releaseClient() {
     pthread_mutex_lock(&lock);
     bool drop=registrationSeen && registeredClient!=0xffffffffU && !unregisterSent;
@@ -142,6 +170,8 @@ void releaseClient() {
     int rc=registrationRequest(true);
     pthread_mutex_lock(&lock);unregisterSendRc=rc;pthread_mutex_unlock(&lock);
 }
+#endif
+#if NBTPM_VERSION_QUERY
 int versionRequest() {
     uint32_t client;uint16_t destination=0,source=0;uint8_t instance=255;bool one=false;
     pthread_mutex_lock(&lock);
@@ -163,6 +193,30 @@ int versionRequest() {
     }
     fprintf(stderr,"DSI version transport: request=2 sequence=%u bytes=%u stream_error=%u send_rc=%d\n",
             unsigned(versionSequence),unsigned(npm::manual::le32(s+8)),unsigned(npm::manual::le32(s+0x50)),rc);
+    output.destroy(stream);return rc;
+}
+#elif NBTPM_LOAD_QUERY
+int loadRequest() {
+    uint32_t client;uint16_t destination=0,source=0;uint8_t instance=255;bool one=false;
+    pthread_mutex_lock(&lock);
+    client=registeredClient;source=registeredDevice;one=targets.size()==1;
+    if(one){destination=targets[0].address;instance=targets[0].instance;}
+    pthread_mutex_unlock(&lock);
+    std::vector<uint8_t> p=one?npm::manual::loadQuery(client,destination,source,instance):std::vector<uint8_t>();
+    if(p.empty())return -997;
+    uint64_t storage[0x200/8]={0};void* stream=storage;
+    char* c=static_cast<char*>(clientObject);
+    output.construct(stream,c+0x130,c+0x138,*reinterpret_cast<int*>(c+0x140),
+                     0x100,7,2,c+0x110,c+0x118,loadSequence);
+    output.write(stream,&p[0],unsigned(p.size()));
+    const uint8_t* s=static_cast<const uint8_t*>(stream);
+    int rc=-998;
+    if(!npm::manual::le32(s+0x50) && npm::manual::le32(s+8)==p.size()){
+        pthread_mutex_lock(&lock);loadSubmitted=true;pthread_mutex_unlock(&lock);
+        rc=output.send(stream,-1);
+    }
+    fprintf(stderr,"DSI load transport: request=2 sequence=%u bytes=%u stream_error=%u send_rc=%d\n",
+            unsigned(loadSequence),unsigned(npm::manual::le32(s+8)),unsigned(npm::manual::le32(s+0x50)),rc);
     output.destroy(stream);return rc;
 }
 #endif
@@ -209,6 +263,19 @@ void data(void* self, void* stream) {
         if(rc!=0){releaseClient();finish("version_send_failed");}
         stage("version_reply");
         return;
+#elif NBTPM_LOAD_QUERY
+        pthread_mutex_lock(&lock);
+        bool again=loadSubmitted;
+        pthread_mutex_unlock(&lock);
+        if(again)finish("duplicate_registration");
+        stage("info_subscribe");
+        api.notify(self,0x80000001U);
+        stage("load_request");
+        int rc=loadRequest();
+        pthread_mutex_lock(&lock);loadSendRc=rc;pthread_mutex_unlock(&lock);
+        if(rc!=0){releaseClient();finish("load_send_failed");}
+        stage("load_reply");
+        return;
 #else
         stage("unregister_client");
         pthread_mutex_lock(&lock);unregisterSent=true;pthread_mutex_unlock(&lock);
@@ -243,6 +310,32 @@ void data(void* self, void* stream) {
         releaseClient();
         finish(verdict==npm::manual::VersionStatusSeen?"complete":verdict==npm::manual::VersionErrorSeen?"version_error":"unexpected_payload");
     }
+#elif NBTPM_LOAD_QUERY
+    if(id==0x80000001U){
+        pthread_mutex_lock(&lock);
+        bool ready=loadSubmitted && loadSendRc==0 && !loadSeen && targets.size()==1;
+        bool again=loadSeen;
+        npm::manual::Target target=(ready||again)&&targets.size()==1?targets[0]:npm::manual::Target();
+        uint16_t ours=registeredDevice;
+        pthread_mutex_unlock(&lock);
+        if(!ready){
+            if(!again)return;
+            const uint8_t* prior=reinterpret_cast<const uint8_t*>(uintptr_t(view.address));
+            if(npm::manual::loadStatus(view,prior,target,ours)==npm::manual::LoadUnrelated)return;
+            finish("duplicate_reply");
+        }
+        const uint8_t* raw=reinterpret_cast<const uint8_t*>(uintptr_t(view.address));
+        npm::manual::LoadView verdict=npm::manual::loadStatus(view,raw,target,ours);
+        if(verdict==npm::manual::LoadUnrelated)return;
+        pthread_mutex_lock(&lock);
+        loadSeen=true;loadOperation=raw&&view.used>20?raw[20]:0;
+        loadResult=raw&&view.used>34?raw[34]:255;
+        loadSource=target.address;loadDestination=ours;
+        lastId=id;lastType=view.type;lastCapacity=view.capacity;lastSize=view.used;lastCursor=view.cursor;lastError=view.error;
+        pthread_mutex_unlock(&lock);
+        releaseClient();
+        finish(verdict==npm::manual::LoadAccepted?"complete":verdict==npm::manual::LoadRefused?"load_refused":verdict==npm::manual::LoadErrorSeen?"load_error":"unexpected_payload");
+    }
 #endif
     if (id != 0xc0000000U && id != 0xc0000001U && id != 0xc0000002U) return;
     // Reviewed receive() stores the actual payload length at +8, separately from capacity.
@@ -263,7 +356,7 @@ void data(void* self, void* stream) {
     pthread_mutex_unlock(&lock);
     if (complete) {
 #if NBTPM_HAS_OUTPUT
-#if NBTPM_VERSION_QUERY
+#if NBTPM_VERSION_QUERY || NBTPM_LOAD_QUERY
         pthread_mutex_lock(&lock);
         bool ready=comm==1 && targets.size()==1;
         bool already=registrationSent;
@@ -301,7 +394,9 @@ void pin(const char* path, const char* expected) {
 }
 }
 int main(int argc, char** argv) {
-#if NBTPM_VERSION_QUERY
+#if NBTPM_LOAD_QUERY
+    if (argc != 2 || strcmp(argv[1],"load-check")) return 1;
+#elif NBTPM_VERSION_QUERY
     if (argc != 2 || strcmp(argv[1],"version-check")) return 1;
 #elif NBTPM_HAS_OUTPUT
     if (argc != 2 || strcmp(argv[1],"register-check")) return 1;

@@ -6,7 +6,7 @@
 #include <vector>
 namespace npm { namespace manual {
 // HMIControl/PluginLoad in the reviewed HMI. No arbitrary plugin or location input.
-enum { FBlock = 0xcf, Load = 0xc32, VersionFunction = 0xc04, VersionGet = 1,
+enum { FBlock = 0xcf, Load = 0xc32, LoadHandle = 0x4e50, VersionFunction = 0xc04, VersionGet = 1,
       VersionStatus = 0xc, VersionError = 0xf, StartResultAck = 6, ResultAck = 13, MaxRegistry = 1024 };
 inline uint16_t le16(const uint8_t* p) { return uint16_t(p[0] | (uint16_t(p[1]) << 8)); }
 inline uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
@@ -111,6 +111,35 @@ inline VersionView versionStatus(const IncomingStream& view,const uint8_t* raw,c
     if(raw[20]==VersionError)return VersionErrorSeen;
     if(raw[20]!=VersionStatus || bytes!=2 || raw[32]!=1 || raw[33]!=0)return VersionUnexpected;
     return VersionStatusSeen;
+}
+// One PluginLoad StartResultAck for the fixed name NpmManager at the RO location.
+// The handle is fixed so the ResultAck can be told apart from other traffic.
+inline std::vector<uint8_t> loadQuery(uint32_t client,uint16_t destination,uint16_t source,uint8_t instance){
+    std::vector<uint8_t> body=loadPayload(LoadHandle);
+    std::vector<uint8_t> p;
+    if(client==0xffffffffU || !destination || destination==0xffff || !source || source==0xffff || instance==255 || body.empty())return p;
+    append32(p,client);
+    append32(p,0);append32(p,1);append32(p,0);
+    append16(p,destination);append16(p,source);
+    p.push_back(uint8_t(FBlock));p.push_back(instance);
+    append16(p,uint16_t(Load));
+    p.push_back(uint8_t(StartResultAck));p.push_back(0);p.push_back(0);p.push_back(0);
+    append32(p,0);append32(p,uint32_t(body.size()));
+    p.insert(p.end(),body.begin(),body.end());
+    return p;
+}
+enum LoadView { LoadUnrelated, LoadAccepted, LoadRefused, LoadErrorSeen, LoadUnexpected };
+inline LoadView loadStatus(const IncomingStream& view,const uint8_t* raw,const Target& target,uint16_t our){
+    if(view.id!=0x80000001U || view.type!=0x200 || view.error || view.cursor ||
+       view.used<35 || view.used>256 || view.capacity<view.used || view.capacity>8192 || !raw)return LoadUnrelated;
+    if(!target.address || target.address==0xffff || target.instance==255 || !our || our==0xffff)return LoadUnexpected;
+    if(le16(raw+14)!=target.address || le16(raw+12)!=our || raw[16]!=FBlock || raw[17]!=target.instance ||
+       le16(raw+18)!=Load)return LoadUnrelated;
+    uint32_t bytes=le32(raw+28);
+    if(bytes>view.used-32)return LoadUnexpected;
+    if(raw[20]==VersionError)return LoadErrorSeen;
+    if(raw[20]!=ResultAck || bytes!=3 || raw[32]!=uint8_t(LoadHandle>>8) || raw[33]!=uint8_t(LoadHandle))return LoadUnexpected;
+    return raw[34]==0 ? LoadAccepted : LoadRefused;
 }
 enum Reply { Unrelated, Success, Refused, Malformed };
 // A timeout has no success meaning. A caller must also correlate its DSI session/sequence.

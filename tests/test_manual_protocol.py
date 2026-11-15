@@ -119,6 +119,15 @@ int main() {
     assert(versionStatus(info,status,Target(0x2023,1),0x205D)==VersionStatusSeen);
     info.type=0x202;assert(versionStatus(info,status,Target(0x2023,1),0x205D)==VersionUnrelated);
     info.type=0x200;
+    std::vector<uint8_t> load=loadQuery(17,0x2023,0x205D,1);
+    assert(load.size()==51 && load[24]==6 && le16(&load[22])==0xc32 && load[36]==0x4e && load[37]==0x50 && load[50]==0);
+    unsigned char ack[35]={0};
+    ack[12]=0x5d;ack[13]=0x20;ack[14]=0x23;ack[15]=0x20;ack[16]=0xcf;ack[17]=1;
+    ack[18]=0x32;ack[19]=0x0c;ack[20]=0x0d;ack[28]=3;ack[32]=0x4e;ack[33]=0x50;
+    IncomingStream loaded={128,35,0,0x1000,0x200,0x80000001U,1,0};
+    assert(loadStatus(loaded,ack,Target(0x2023,1),0x205D)==LoadAccepted);
+    ack[34]=1;assert(loadStatus(loaded,ack,Target(0x2023,1),0x205D)==LoadRefused);
+    ack[34]=0;ack[14]=0x24;assert(loadStatus(loaded,ack,Target(0x2023,1),0x205D)==LoadUnrelated);
     status[20]=0x0f;assert(versionStatus(info,status,Target(0x2023,1),0x205D)==VersionErrorSeen);
     status[20]=0x0c;status[14]=0x24;assert(versionStatus(info,status,Target(0x2023,1),0x205D)==VersionUnrelated);
     status[14]=0x23;status[32]=0;assert(versionStatus(info,status,Target(0x2023,1),0x205D)==VersionUnexpected);
