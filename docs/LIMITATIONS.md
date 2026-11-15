@@ -37,3 +37,4 @@ Generated with `python tools/limitations.py`. Edit the JSON source, then regener
 | PM025 | Native settings-root alias support requires target qualification | partial |
 | PM026 | Manual startup of an already registered PluginApp is incomplete | partial |
 | PM027 | Bluetooth companion transport is not qualified | planned |
+| PM028 | Installed-plugin UI is a bounded, view-only preview | partial |

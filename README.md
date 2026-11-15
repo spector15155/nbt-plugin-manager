@@ -2,6 +2,8 @@
 
 Experimental plugin manager for NBT Evo ID5/ID6. Builds independently with QNX SDP 6.5.
 
+The new [installed-plugin browser](docs/UI.md) has icon rows and per-plugin settings pages. It is built separately under `build/ui-preview`; settings are currently read-only and the installed Android bundle is unchanged.
+
 **The default release is read-only diagnostics.** The package manager and HMI are lab-only. Native UI startup and recovery remain unqualified. The compiled firmware list contains an explicit trial profile; a matching fingerprint alone does not verify startup or recovery. A private expiring one-shot permission is also required.
 
 ## Build

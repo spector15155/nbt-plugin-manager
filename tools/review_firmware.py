@@ -25,6 +25,10 @@ REQUIRED = (
     "_ZN3bmw11BasicStringIcED1Ev", "_ZN3bmw9PluginApp10addHandlerEjRKNS_8DelegateIbRKNS_6ParcelEvvvEE",
     "_ZN3bmw9PluginApp4postEPNS_8RunnableEj", "_ZN3bmw9PluginApp11updateModelEjPKc",
     "_ZN3bmw9PluginApp6onInitEv", "_ZN3bmw9PluginApp10onFinalizeEv",
+    "_ZN3bmw9PluginApp11updateModelEjb", "_ZN3bmw9PluginApp11updateModelEjRKNS_7ImageIDE",
+    "_ZN3bmw9PluginApp11setPropertyEjjRKNS_6ParcelE", "_ZN3bmw7ImageIDC1Ej",
+    "_ZN3bmw6ParcelC1Eb", "_ZN3bmw6ParcelD1Ev", "_ZNK3bmw6Parcel8readBoolERb",
+    "_ZN3bmw9PluginApp10addHandlerEjjRKNS_8DelegateIbRKNS_6ParcelEvvvEE",
     "_ZTVN3bmw9PluginAppE", "_ZTVN3bmw8RunnableE",
 )
 APP_SLOTS = {0: "_ZN3bmw9PluginAppD1Ev", 1: "_ZN3bmw9PluginAppD0Ev",

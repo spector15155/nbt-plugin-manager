@@ -8,15 +8,22 @@ static bool throwHandler = false, throwPost = false, throwModel = false, throwFi
 static void* fakeRunnable[5] = { 0, 0, 0, 0, 0 };
 extern "C" void* dlsym(void*, const char*) throw() { return fakeRunnable; }
 namespace bmw {
-class IDispatcher {}; class Bundle {}; class Parcel {};
+class IDispatcher {}; class Bundle {};
+Parcel::Parcel(bool value){memset(storage,0,sizeof(storage));storage[0]=value?1:0;}
+Parcel::~Parcel(){}void Parcel::readBool(bool& value)const{value=storage[0]!=0;}
+ImageID::ImageID(unsigned value):id(value),type(0x2b){}
 template<typename T> BasicString<T>::BasicString(const T*) : data(NULL) {}
 template<typename T> BasicString<T>::BasicString(const BasicString&) : data(NULL) {}
 template<typename T> BasicString<T>::~BasicString() {}
 PluginApp::PluginApp(IDispatcher&, BasicString<char>, unsigned, unsigned, RHMIInterfaceVersion, const Bundle&, const Bundle&) {}
 bool PluginApp::onInit() { if (initMode == 2) throw 42; return initMode != 0; }
 void PluginApp::addHandler(unsigned, const ActionDelegate&) { ++handlers; if (throwHandler) throw 42; }
+void PluginApp::addHandler(unsigned,unsigned,const ActionDelegate&) { ++handlers; if (throwHandler) throw 42; }
 void PluginApp::post(Runnable*, unsigned) { ++posts; if (throwPost) throw 42; }
 void PluginApp::updateModel(unsigned, const char*) { ++models; if (throwModel) throw 42; }
+void PluginApp::updateModel(unsigned,bool) { ++models; if (throwModel) throw 42; }
+void PluginApp::updateModel(unsigned,const ImageID&) { ++models; if (throwModel) throw 42; }
+void PluginApp::setProperty(unsigned,unsigned,const Parcel&) {}
 void PluginApp::onFinalize() { ++finalizes; if (throwFinalize) throw 42; }
 }
 static void badDestructor(void*) { throw 42; }
@@ -56,7 +63,7 @@ int main() {
         }
         assert(caught && s.marker && s.calls == (rw ? "WR" : "WOR"));
     }
-    bmw::IDispatcher d; bmw::Bundle b; bmw::Parcel parcel;
+    bmw::IDispatcher d; bmw::Bundle b; bmw::Parcel parcel(false);
     bmw::PluginApp self(d, bmw::BasicString<char>("test"), 1, 0, bmw::RHMI_INTERFACE_VERSION_1, b, b);
     app = &self;
     assert(!init(&self) && failed && !polling && handlers == 0 && posts == 0);
@@ -64,8 +71,9 @@ int main() {
     assert(!init(&self) && failed && !polling && handlers == 0 && posts == 0);
     failed = false; initMode = 1; throwHandler = true;
     assert(!init(&self) && failed && !polling && handlers == 1 && posts == 0);
-    failed = false; polling = true; child = 1; throwModel = true;
-    assert(!scan(NULL, parcel) && failed && !polling && models == 1);
+    failed = false; throwHandler = false; throwModel = true; handlers=0;
+    assert(!init(&self) && failed && !polling && models == 1 && child==0);
+    assert(!unavailable(NULL,parcel));
     failed = false; polling = true; child = 0; throwPost = true;
     poll(NULL); assert(failed && !polling && posts == 1);
     failed = false; polling = true; throwFinalize = true;
@@ -76,6 +84,6 @@ int main() {
     void* vtable[2] = { NULL, (void*)&badDestructor }; void** object = vtable;
     destroy(&object); assert(failed && !polling);
     failed = false; app = NULL;
-    assert(create(d, "test", b, b) == NULL); // The real empty approval list must still deny creation.
+    assert(create(d, "test", b, b) == NULL); // No real matching firmware/arm in this host process.
     puts("27 mount combinations and HMI callback boundaries passed");
 }

@@ -15,14 +15,14 @@ Status: requested; feasibility reviewed from local sources, transport not implem
 
 ## HU installed-plugin UI
 
-Status: requested; design recorded, not implemented.
+Status: native browser and offline preview implemented; HU verification and editable settings pending. See [UI.md](UI.md).
 
 - Replace the main screen's operation buttons with a vertical list of installed plugins, showing icon, name and current state. The full install/update catalog belongs in Android. Use English UI text.
 - Support iDrive rotation to move through rows, press to open plugin details and Back to return with the previous selection preserved. Verify scrolling and focus on the actual display.
-- Expose Enabled and Autostart checkboxes for supported managed plugins, with concise version/state information. Autostart is unavailable until the startup check succeeds; enabling a plugin must not implicitly enable autostart. Keep diagnostics separate.
+- Enabled and Autostart checkboxes currently show observed settings and remain disabled. Connect supported management/adoption adapters and the startup check before enabling them; enabling a plugin must not implicitly enable autostart. Keep diagnostics separate.
 - Define Enabled separately from Running. If the adapter cannot safely apply a change live, report that it applies after an HMI restart rather than claiming the plugin stopped. Do not stop or restart HMI automatically.
-- Populate entries from actual installed-plugin inventory. Existing third-party plugins require explicit adoption and a supported adapter; factory plugins and protected manager files remain protected. Do not assume discovery grants management rights.
-- Prefer stock HMI list/image components. Exported NbtAad and ActiveSeating XML contain raListModel/list and image models; the local NBT-AAD source demonstrates DataTableBase updates. Those examples establish separate primitives, not a verified selectable icon-row layout. Qualify row types, selection callbacks, image references and bounds before shipping the new layout.
+- Populate entries only from classified third-party installed plugins. Exclude factory plugins, PluginsCoded roots and the store itself from both the catalog and settings navigation. Existing third-party plugins require explicit adoption and a supported adapter; discovery does not grant management rights.
+- The implementation uses stock icon-bearing menu buttons, as exported by SecurityMenu/ActiveSeating, with HMI navigation actions to per-plugin settings pages. This avoids introducing a custom DataTable selection ABI. Verify native row rendering, scrolling, Back focus and image references on the HU before shipping.
 - Use bounded, locally validated icons with a built-in fallback. Keep list/model updates on the HMI thread and slow inventory/package work in the existing helper process. A visual preview is not target validation.
 
 ## Start the already registered store

@@ -3,6 +3,7 @@
 #include "writable.hpp"
 #include "volume.hpp"
 #include "operation_lock.hpp"
+#include "ui_catalog.hpp"
 #if !defined(NBTPM_HOST) && !defined(NBTPM_LAB)
 #error The mutating manager is lab-only. Build nbtpm-inspect for diagnostics.
 #endif
@@ -114,6 +115,12 @@ static void status(const std::string& selection, const std::string& detail, cons
 }
 static void cancelTicket() { if (exists(ram() + ".ticket")) need(unlink((ram() + ".ticket").c_str()) == 0, "PM010", "Cannot cancel confirmation"); }
 static void ui(const std::string& action, const std::string& parameter) {
+    if(action=="browse"){
+        need(!parameter.empty() && parameter.size()<=10 && parameter.find_first_not_of("0123456789")==std::string::npos,
+             "PM028","Invalid inventory session");
+        int current=atoi(parameter.c_str());need(current>0 && current==getppid(),"PM028","Inventory must be requested by the calling HMI process");
+        atomicText(layout.settingsRoot.file("ui-catalog"),uicatalog::encode(uicatalog::collect(layout),(unsigned)current));return;
+    }
     if (action == "init") {
         need(!parameter.empty() && parameter.size() <= 10 && parameter.find_first_not_of("0123456789") == std::string::npos,
              "PM003", "Invalid HMI session");

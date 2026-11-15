@@ -2,7 +2,7 @@
 QCC ?= qcc
 .NOTPARALLEL:
 CXXFLAGS = -O2 -Wall -D_QNX_SOURCE -march=armv7-a -mfpu=vfpv3 -mfloat-abi=softfp
-.PHONY: all resources test lab
+.PHONY: all resources test lab ui-preview
 all: build/nbtpm-inspect
 build:
 	mkdir -p build
@@ -11,15 +11,23 @@ build/nbtpm-inspect: src/inspect.cpp src/fs.hpp src/settings.hpp | build
 lab: resources build/lab/nbtpm build/lab/NpmManager/libNpmManager.so build/lab/nbtpm-boot-guard build/lab/nbtpm-recovery-probe
 resources:
 	python3 tools/resources.py
-build/lab/nbtpm: src/main.cpp src/engine.hpp src/package.hpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp src/operation_lock.hpp
+build/lab/nbtpm: src/main.cpp src/engine.hpp src/package.hpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp src/operation_lock.hpp src/ui_catalog.hpp
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -o $@ src/main.cpp -lcrypto -lsocket -lang-c++
 build/lab/nbtpm-boot-guard: src/boot_guard.cpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp src/operation_lock.hpp hmi/approved_profiles.hpp tools/check_guard_binary.py Makefile
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -static -o $@ src/boot_guard.cpp -lcrypto -lang-c++
 	python tools/check_guard_binary.py $@
-build/lab/NpmManager/libNpmManager.so: hmi/manager.cpp hmi/framework.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp src/engine.hpp src/fs.hpp src/settings.hpp
+build/lab/NpmManager/libNpmManager.so: hmi/manager.cpp hmi/framework.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp src/engine.hpp src/fs.hpp src/settings.hpp src/ui_catalog.hpp
 	$(QCC) -Vgcc_ntoarmv7le_gpp $(CXXFLAGS) -DNBTPM_LAB -fPIC -shared -Wl,-soname,libNpmManager.so -Wl,--allow-shlib-undefined -o $@ hmi/manager.cpp -lcrypto -lang-c++
 build/lab:
 	mkdir -p build/lab
+ui-preview: build/ui-preview/nbtpm build/ui-preview/NpmManager/libNpmManager.so
+	python tools/resources.py --output build/ui-preview/NpmManager
+build/ui-preview/nbtpm: src/main.cpp src/ui_catalog.hpp src/engine.hpp src/package.hpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp src/operation_lock.hpp Makefile
+	python -c "from pathlib import Path;Path('build/ui-preview/NpmManager').mkdir(parents=True,exist_ok=True)"
+	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -o $@ src/main.cpp -lcrypto -lsocket -lang-c++
+build/ui-preview/NpmManager/libNpmManager.so: hmi/manager.cpp hmi/framework.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp src/engine.hpp src/fs.hpp src/settings.hpp src/ui_catalog.hpp Makefile
+	python -c "from pathlib import Path;Path('build/ui-preview/NpmManager').mkdir(parents=True,exist_ok=True)"
+	$(QCC) -Vgcc_ntoarmv7le_gpp $(CXXFLAGS) -DNBTPM_LAB -fPIC -shared -Wl,-soname,libNpmManager.so -Wl,--allow-shlib-undefined -o $@ hmi/manager.cpp -lcrypto -lang-c++
 build/lab/nbtpm-recovery-probe: src/recovery_probe.cpp src/fs.hpp src/settings.hpp src/volume.hpp tools/check_guard_binary.py Makefile | build/lab
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -static -o $@ src/recovery_probe.cpp -lang-c++
 	python tools/check_guard_binary.py $@
@@ -48,3 +56,6 @@ test:
 	python3 tests/test_manual_load.py
 	python3 tests/test_operation_lock.py
 	python3 tests/test_registered_start.py
+	python3 tests/test_ui_catalog.py
+	python3 tests/test_ui_resources.py
+	python3 tests/test_ui_hmi.py
