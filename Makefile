@@ -25,6 +25,8 @@ build/lab/nbtpm-recovery-probe: src/recovery_probe.cpp src/fs.hpp src/settings.h
 	python tools/check_guard_binary.py $@
 build/lab/nbtpm-manual-discovery: src/manual_discovery.cpp src/manual_protocol.hpp src/fs.hpp Makefile | build/lab
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
+build/lab/nbtpm-manual-registration: src/manual_discovery.cpp src/manual_protocol.hpp src/fs.hpp Makefile | build/lab
+	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_REGISTRATION_CHECK -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
 test:
 	python3 tests/test_manager.py
 	python3 tests/test_boot_guard.py
@@ -35,3 +37,4 @@ test:
 	python3 tests/test_recovery_probe.py
 	python3 tests/test_startup_review.py
 	python3 tests/test_manual_protocol.py
+	python3 tests/test_manual_registration.py

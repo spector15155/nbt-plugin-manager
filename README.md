@@ -51,6 +51,7 @@ Factory plugins and `NpmManager` are protected. Install scripts, dependencies, s
 
 ## Documentation
 
+- [Development plan](docs/PLAN.md): pending startup verification and autostart policy.
 - [Diagnostics](docs/DIAGNOSTICS.md): available read-only commands.
 - [Lab workflow](docs/LAB.md): package format, profiles, and CLI.
 - [Safety](docs/SAFETY.md): safeguards, known gaps, and bench requirements.

@@ -10,13 +10,34 @@ enum { FBlock = 0xcf, Load = 0xc32, StartResultAck = 6, ResultAck = 13, MaxRegis
 inline uint16_t le16(const uint8_t* p) { return uint16_t(p[0] | (uint16_t(p[1]) << 8)); }
 inline uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
 struct IncomingStream {
-    uint32_t capacity, used, cursor, address, type, id, error;
+    uint32_t capacity, used, cursor, address, type, id, sequence, error;
 };
 inline bool incomingStream(const uint8_t* object, size_t bytes, IncomingStream& view) {
     if (!object || bytes < 0x54) return false;
     view.capacity=le32(object+4);view.used=le32(object+8);view.cursor=le32(object+12);
     view.address=le32(object+16);view.type=le32(object+0x44);view.id=le32(object+0x48);
-    view.error=le32(object+0x50);return true;
+    view.sequence=le32(object+0x4c);view.error=le32(object+0x50);return true;
+}
+// registerMOSTClientExt has one fixed trace label. The string length includes NUL;
+// CDSIOStream::write(CHBString) does not add trailing alignment bytes.
+inline std::vector<uint8_t> registrationPayload() {
+    static const char label[]="NbtPmTransportCheck";
+    std::vector<uint8_t> p(4,0);p[0]=sizeof(label);
+    p.insert(p.end(),label,label+sizeof(label));return p;
+}
+inline bool registrationReply(const uint8_t* p,size_t n,uint32_t& client,uint16_t& address) {
+    if(!p || n!=6)return false;
+    client=le32(p);address=le16(p+4);
+    return client==0xffffffffU || (address && address!=0xffff);
+}
+inline bool registrationResponse(const IncomingStream& view,const uint8_t* raw,uint32_t sequence,
+                                 uint32_t& client,uint16_t& address) {
+    client=0xffffffffU;address=0;
+    // The live direct information reply is RESULT_OK (0x200), not an attribute
+    // RESULT_DATA_OK (0x202). Accept only this fixed correlated six-byte reply.
+    if(view.id!=0x80000000U || view.sequence!=sequence || view.type!=0x200 || view.error ||
+       view.cursor || view.used!=6 || view.capacity<6 || view.capacity>8192)return false;
+    return registrationReply(raw,6,client,address);
 }
 inline bool attributePayload(const uint8_t* raw, uint32_t capacity, uint32_t used, uint32_t cursor,
                              uint32_t type, uint32_t error, const uint8_t*& p, size_t& n) {

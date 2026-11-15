@@ -13,11 +13,49 @@ using namespace npm::manual;
 int main() {
     unsigned char object[0x54]={0};object[4]=128;object[8]=2;
     object[16]=0x78;object[17]=0x56;object[18]=0x34;object[19]=0x12;
-    object[0x44]=2;object[0x45]=2;object[0x48]=2;object[0x4b]=0xc0;
+    object[0x44]=2;object[0x45]=2;object[0x48]=2;object[0x4b]=0xc0;object[0x4c]=0x31;object[0x4f]=0x4e;
     IncomingStream view;
     assert(incomingStream(object,sizeof(object),view));
     assert(view.capacity==128 && view.used==2 && view.cursor==0 && view.address==0x12345678);
     assert(view.type==0x202 && view.id==0xc0000002U && view.error==0);
+    assert(view.sequence==0x4e000031);
+    std::vector<uint8_t> registration=registrationPayload();
+    const unsigned char registrationBytes[]={20,0,0,0,'N','b','t','P','m','T','r','a','n','s','p','o','r','t','C','h','e','c','k',0};
+    assert(registration.size()==sizeof(registrationBytes) && !memcmp(&registration[0],registrationBytes,sizeof(registrationBytes)));
+    uint32_t client=0;uint16_t address=0;
+    const unsigned char accepted[]={0x78,0x56,0x34,0x12,0,0x20},denied[]={255,255,255,255,0,0};
+    assert(registrationReply(accepted,6,client,address) && client==0x12345678 && address==0x2000);
+    assert(registrationReply(denied,6,client,address) && client==0xffffffffU);
+    // Metadata observed in nbt-session-20261115-093654.log.txt. Payload bytes
+    // were not exported; use synthetic accepted/refused payloads with that metadata.
+    IncomingStream registrationView={128,6,0,0x12345678,512,0x80000000U,1313885489,0};
+    assert(registrationResponse(registrationView,accepted,1313885489,client,address));
+    assert(client==0x12345678 && address==0x2000);
+    assert(registrationResponse(registrationView,denied,1313885489,client,address) && client==0xffffffffU);
+    assert(!registrationResponse(registrationView,accepted,1313885490,client,address));
+    assert(!registrationResponse(registrationView,0,1313885489,client,address));
+    // RESULT_OK is valid only for the direct registration reply, never attributes.
+    for(unsigned type=0x200;type<=0x205;++type){
+        IncomingStream bad=registrationView;bad.type=type;
+        assert(registrationResponse(bad,accepted,1313885489,client,address)==(type==0x200));
+    }
+    for(unsigned i=0;i<7;++i){
+        IncomingStream bad=registrationView;
+        switch(i){case 0:bad.id=0xc0000002U;break;case 1:bad.sequence++;break;
+            case 2:bad.capacity=5;break;case 3:bad.capacity=8193;break;
+            case 4:bad.cursor=16;break;case 5:bad.used=7;break;default:bad.error=1;}
+        assert(!registrationResponse(bad,accepted,1313885489,client,address));
+        assert(client==0xffffffffU && address==0);
+    }
+    for(unsigned used=0;used<10;++used){
+        IncomingStream bad=registrationView;bad.used=used;
+        assert(registrationResponse(bad,accepted,1313885489,client,address)==(used==6));
+    }
+    for(unsigned n=0;n<10;++n)if(n!=6)assert(!registrationReply(accepted,n,client,address));
+    assert(!registrationReply(0,6,client,address));
+    unsigned char invalidAddress[]={1,0,0,0,0,0};
+    assert(!registrationReply(invalidAddress,6,client,address));invalidAddress[4]=255;invalidAddress[5]=255;
+    assert(!registrationReply(invalidAddress,6,client,address));
     assert(!incomingStream(object,sizeof(object)-1,view));assert(!incomingStream(0,sizeof(object),view));
     unsigned char framed[128];memset(framed,0xcd,sizeof(framed));framed[0]=0x34;framed[1]=0x12;
     const uint8_t* body=0;size_t length=0;
