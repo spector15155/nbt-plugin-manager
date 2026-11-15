@@ -17,6 +17,8 @@ Status: requested; feasibility reviewed from local sources, transport not implem
 
 Status: native browser and offline preview implemented; HU verification and editable settings pending. See [UI.md](UI.md).
 
+Rollout: APK 0.14.34 bundles the paired UI/core and provides one [Install / update store](UI_UPGRADE.md) action. Local transaction/transport checks pass; verify the new flow and UI on the supplied HU. Active unload remains unsupported.
+
 - Replace the main screen's operation buttons with a vertical list of installed plugins, showing icon, name and current state. The full install/update catalog belongs in Android. Use English UI text.
 - Support iDrive rotation to move through rows, press to open plugin details and Back to return with the previous selection preserved. Verify scrolling and focus on the actual display.
 - Enabled and Autostart checkboxes currently show observed settings and remain disabled. Connect supported management/adoption adapters and the startup check before enabling them; enabling a plugin must not implicitly enable autostart. Keep diagnostics separate.
@@ -50,3 +52,7 @@ Status: planned; not implemented.
 - Expose the verified state and autostart control in both the HU store and Android app.
 
 This task does not change the current firmware, startup or recovery gates. Successful loading does not establish crash isolation or guarantee future stability.
+
+## Live unload experiment
+
+APK 0.14.36 adds an optional, confirmed unload-only test under Android advanced diagnostics. Review the resulting session log and actual HU behavior before calling it a usable disable feature. No reload or permission reset is implemented. See [LIVE_UNLOAD.md](LIVE_UNLOAD.md).

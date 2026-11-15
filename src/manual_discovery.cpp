@@ -2,6 +2,9 @@
 // Separate process. Default build subscribes only. Registration sends DSI requests
 // F and 10. The version build sends one HMIVersionInfo Get. The load build sends
 // one NpmManager PluginLoad. Neither changes autostart or retries.
+#if defined(NBTPM_STORE_INSTALL) || defined(NBTPM_STORE_UNLOAD)
+#define NBTPM_REGISTERED_CHECK 1
+#endif
 #if defined(NBTPM_LOAD_CHECK) || defined(NBTPM_REGISTERED_CHECK)
 #define NBTPM_HAS_OUTPUT 1
 #define NBTPM_VERSION_QUERY 0
@@ -26,7 +29,14 @@
 #include "operation_lock.hpp"
 #include <iostream>
 #if defined(NBTPM_REGISTERED_CHECK)
+#if defined(NBTPM_STORE_UNLOAD)
+#include "store_unload.hpp"
+#elif defined(NBTPM_STORE_INSTALL)
+#include "store_install.hpp"
+#include "qnx_process.hpp"
+#else
 #include "registered_start.hpp"
+#endif
 #endif
 #endif
 #include <dlfcn.h>
@@ -65,11 +75,26 @@ int loadSendRc=-999;unsigned loadOperation=0,loadResult=255;
 uint16_t loadSource=0,loadDestination=0;
 int loadRequest();
 #if defined(NBTPM_REGISTERED_CHECK)
+#if defined(NBTPM_STORE_UNLOAD)
+npm::StoreUnload* registeredTrial=0;
+#elif defined(NBTPM_STORE_INSTALL)
+npm::StoreInstall* registeredTrial=0;
+uint64_t inactiveStore(unsigned pid,uint64_t started,uint64_t dev,uint64_t ino){
+    npm::QnxProcess process(pid);npm::modules::Observation o=npm::modules::inspect(process,pid,dev,ino);
+    npm::need(!strcmp(npm::modules::presence(o),"not_observed") && (!started || started==o.before.started),"PM029","Store is loaded or HMI module coverage is incomplete. Restart HU normally, leave the store unopened and retry before any installation attempt.");
+    return o.before.started;
+}
+bool unloadAccepted();
+#else
 npm::RegisteredStart* registeredTrial=0;
+#endif
 bool unloadSubmitted=false,unloadSeen=false,trialRenewed=false,journalWritten=false;
 int unloadSendRc=-999;unsigned unloadOperation=0,unloadResult=255;
 uint16_t unloadSource=0,unloadDestination=0;
 int unloadRequest();
+#if defined(NBTPM_STORE_INSTALL)
+bool unloadAccepted(){return (unloadOperation==13 && unloadResult==0) || (registeredTrial && registeredTrial->allowMissingRegistration() && unloadOperation==9 && unloadResult==4);}
+#endif
 #endif
 void checkUsbStart(const npm::Layout& layout) {
     std::vector<std::string> mounts=npm::entries(layout.root+"/mnt");
@@ -138,7 +163,13 @@ void stage(const char* value) { pthread_mutex_lock(&lock); currentStage=value; p
 void __attribute__((noreturn)) finish(const char* status) {
     pthread_mutex_lock(&lock);
 #if defined(NBTPM_REGISTERED_CHECK)
+    #if defined(NBTPM_STORE_UNLOAD)
+    printf("NBTPM-STORE-UNLOAD-1\n");
+#elif defined(NBTPM_STORE_INSTALL)
+    printf("NBTPM-STORE-INSTALL-1\n");
+#else
     printf("NBTPM-MANUAL-REGISTERED-1\n");
+#endif
 #elif NBTPM_LOAD_QUERY
     printf("NBTPM-MANUAL-LOAD-1\n");
 #elif NBTPM_VERSION_QUERY
@@ -184,7 +215,16 @@ void __attribute__((noreturn)) finish(const char* status) {
     printf("load_requests=0\n");
 #endif
 #if defined(NBTPM_REGISTERED_CHECK)
+    #if defined(NBTPM_STORE_UNLOAD)
+    if(registeredTrial)registeredTrial->fields();
+    else puts("hmi_pid=0\nhmi_start_time_ns=0\nhmi_after_pid=0\nhmi_after_start_time_ns=0\nkit_digest=unavailable\nlibrary_sha256=unavailable\nmapping_before=unknown\nmapping_after=unknown\nobservations=0\nobservation_seconds=0\nobservation_status=not_started");
+    puts("persistent_writes_requested=1\nstartup_approved=0\nEND-NBTPM-STORE-UNLOAD");
+#elif defined(NBTPM_STORE_INSTALL)
+    printf("kit_digest=%s\nfresh_install=%u\nfiles_installed=%u\n",npm::storeKitDigest,registeredTrial && registeredTrial->allowMissingRegistration()?1:0,trialRenewed?1:0);
+    printf("persistent_writes_requested=1\nstartup_approved=0\nEND-NBTPM-STORE-INSTALL\n");
+#else
     printf("persistent_writes_requested=1\nstartup_approved=0\nEND-NBTPM-MANUAL-REGISTERED\n");
+#endif
 #else
     printf("persistent_writes_requested=0\nstartup_approved=0\n");
 #if NBTPM_LOAD_QUERY
@@ -286,13 +326,22 @@ int versionRequest() {
 }
 #elif NBTPM_LOAD_QUERY
 int pluginRequest(bool unloading) {
+#if defined(NBTPM_STORE_UNLOAD)
+    if(!unloading)return -996; // This build must never send a load request.
+#endif
     uint32_t client;uint16_t destination=0,source=0;uint8_t instance=255;bool one=false;
     pthread_mutex_lock(&lock);
     client=registeredClient;source=registeredDevice;one=targets.size()==1;
     if(one){destination=targets[0].address;instance=targets[0].instance;}
 #if defined(NBTPM_REGISTERED_CHECK)
     one=one && comm==1 && (unloading?(!unloadSubmitted && !loadSubmitted):
-        (unloadSeen && unloadSendRc==0 && unloadOperation==13 && unloadResult==0 && trialRenewed &&
+        (unloadSeen && unloadSendRc==0 &&
+#if defined(NBTPM_STORE_INSTALL)
+         unloadAccepted() &&
+#else
+         unloadOperation==13 && unloadResult==0 &&
+#endif
+         trialRenewed &&
          !loadSubmitted && destination==unloadSource && source==unloadDestination));
 #endif
     pthread_mutex_unlock(&lock);
@@ -319,9 +368,14 @@ int pluginRequest(bool unloading) {
         else {
 #if defined(NBTPM_REGISTERED_CHECK)
             if(!unloading){
+#if !defined(NBTPM_STORE_UNLOAD)
                 try{registeredTrial->handoff();}
                 catch(const std::exception& e){fprintf(stderr,"Registered handoff refused: %.400s\n",e.what());output.destroy(stream);return -996;}
+#endif
             }
+#endif
+#if defined(NBTPM_STORE_INSTALL)
+            if(unloading){try{registeredTrial->beforeUnload();}catch(const std::exception& e){fprintf(stderr,"Inactive unload refused: %.400s\n",e.what());output.destroy(stream);return -996;}}
 #endif
             stage(unloading?"unload_request":"load_request");
             pthread_mutex_lock(&lock);
@@ -460,13 +514,23 @@ void data(void* self, void* stream) {
             lastId=id;lastType=view.type;lastCapacity=view.capacity;lastSize=view.used;lastCursor=view.cursor;lastError=view.error;
             pthread_mutex_unlock(&lock);
             fprintf(stderr,"PluginUnload reply: operation=%u result=%u\n",unloadOperation,unloadResult);
+            #if defined(NBTPM_STORE_INSTALL)
+            if(verdict!=npm::manual::LoadAccepted && !(verdict==npm::manual::LoadErrorSeen && unloadAccepted() && view.used==36 && raw[35]==0)){releaseClient();finish("unload_error");}
+#else
             if(verdict!=npm::manual::LoadAccepted){releaseClient();finish(verdict==npm::manual::LoadErrorSeen?"unload_error":verdict==npm::manual::LoadRefused?"unload_refused":"unexpected_payload");}
+#endif
+#if defined(NBTPM_STORE_UNLOAD)
+            releaseClient();stage("unload_observation");
+            try{registeredTrial->observe();}catch(const std::exception& error){fprintf(stderr,"Unload observation incomplete: %.300s\n",error.what());}
+            finish("complete");
+#else
             stage("renew_trial");
             try{registeredTrial->afterUnload();pthread_mutex_lock(&lock);trialRenewed=true;pthread_mutex_unlock(&lock);}
             catch(const std::exception& e){fprintf(stderr,"Registered trial handoff refused: %.400s\n",e.what());releaseClient();finish("permission_denied");}
             int rc=loadRequest();pthread_mutex_lock(&lock);loadSendRc=rc;pthread_mutex_unlock(&lock);
             if(rc!=0){releaseClient();finish(rc==-996?"permission_denied":"load_send_failed");}
             stage("load_reply");return;
+#endif
         }
 #endif
         pthread_mutex_lock(&lock);
@@ -554,7 +618,13 @@ void pin(const char* path, const char* expected) {
 }
 }
 int main(int argc, char** argv) {
-#if defined(NBTPM_REGISTERED_CHECK)
+#if defined(NBTPM_STORE_UNLOAD)
+    if(argc!=3 || strcmp(argv[1],"unload-store"))return 1;
+    bool permissionOnly=false;
+#elif defined(NBTPM_STORE_INSTALL)
+    if(argc!=4 || strcmp(argv[1],"install-store"))return 1;
+    bool permissionOnly=false;
+#elif defined(NBTPM_REGISTERED_CHECK)
     if(argc!=2 || strcmp(argv[1],"registered-start"))return 1;
     bool permissionOnly=false;
 #elif NBTPM_LOAD_QUERY
@@ -576,7 +646,21 @@ int main(int argc, char** argv) {
     if (pthread_create(&timer,0,deadline,0)) return 1;
     try {
 #if defined(NBTPM_REGISTERED_CHECK)
+        #if defined(NBTPM_STORE_UNLOAD)
+        stage("registered_preflight");
+        std::string processId=argv[2];npm::need(!processId.empty() && processId.size()<=10 && processId.find_first_not_of("0123456789")==std::string::npos,"PM030","Invalid HMI PID");
+        unsigned long selectedPid=strtoul(argv[2],0,10);npm::need(selectedPid>0 && selectedPid<=2147483647UL,"PM030","Invalid HMI PID");
+        npm::StoreUnload* ready=new npm::StoreUnload(unsigned(selectedPid));
+        pthread_mutex_lock(&lock);registeredTrial=ready;pthread_mutex_unlock(&lock);
+#elif defined(NBTPM_STORE_INSTALL)
+        stage("registered_preflight");
+        std::string processId=argv[3];npm::need(!processId.empty() && processId.size()<=10 && processId.find_first_not_of("0123456789")==std::string::npos,"PM029","Invalid HMI PID");
+        unsigned long selectedPid=strtoul(argv[3],0,10);npm::need(selectedPid>0 && selectedPid<=2147483647UL,"PM029","Invalid HMI PID");
+        registeredTrial=new npm::StoreInstall(npm::Layout(),argv[2],unsigned(selectedPid),inactiveStore);
+        if(registeredTrial->isCurrent())finish("already_installed");
+#else
         stage("registered_preflight");registeredTrial=new npm::RegisteredStart(npm::Layout());
+#endif
 #endif
 #if NBTPM_LOAD_QUERY
         if(permissionOnly){

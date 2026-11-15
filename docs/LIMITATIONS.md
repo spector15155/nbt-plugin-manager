@@ -38,3 +38,5 @@ Generated with `python tools/limitations.py`. Edit the JSON source, then regener
 | PM026 | Manual startup of an already registered PluginApp is incomplete | partial |
 | PM027 | Bluetooth companion transport is not qualified | planned |
 | PM028 | Installed-plugin UI is a bounded, view-only preview | partial |
+| PM029 | The fixed store installer still needs target and interruption qualification | partial |
+| PM030 | Live store unload is an unqualified one-time experiment | partial |

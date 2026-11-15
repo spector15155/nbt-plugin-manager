@@ -222,5 +222,21 @@
     "enforcement": "The helper inventories the two fixed Plugins roots and excludes PluginsCoded trees without executing plugins, following links or changing installed files. The HMI reads a private, bounded snapshot bound to its PID and displays at most 32 icon-bearing rows; omitted entries are reported. Details show observed manifest availability and autostart, with unknown values kept distinct. Enabled and Autostart controls are disabled and their callbacks cannot mutate state. System plugins and the reserved NpmManager namespace are excluded at collection, encoding, decoding and rendering. Only classified NbtAad/Npm third-party IDs enter the catalog; cached protected rows are rejected even when marked as managed. Adoption and startup qualification are not bypassed. The preview is not embedded in the existing Android kit.",
     "exit_criteria": "Verify icon rows, native scrolling, page navigation, return focus and property/model bindings on the reviewed HU. Connect supported management adapters, explicit adoption and version/firmware-bound successful startup tests before making checkboxes editable. Add paging if more than 32 installed plugins must be displayed. Qualify the upgrade/trial path without deleting previous attempt evidence. Classify any additional third-party namespaces explicitly before exposing them; never infer management permission from discovery.",
     "validation": "tests/test_ui_catalog.py, tests/test_ui_resources.py, tests/test_ui_hmi.py; QNX ui-preview build; offline source-contract checks against the supplied fingerprint. Icon-bearing buttons and checkbox schemas are present in exported SecurityMenu/ActiveSeating XML. Desktop preview JavaScript syntax checks pass; browser tool host was unavailable. No new code or resources were installed or executed on the HU."
+  },
+  {
+    "id": "PM029",
+    "title": "The fixed store installer still needs target and interruption qualification",
+    "status": "partial",
+    "enforcement": "APK 0.14.34 exposes one install/update action for the exact 0.1.3 kit and reviewed firmware. It supports fresh installation or the exact nine-file 0.1.2 baseline and consumed trial. Private verified RAM transfer, repeated inactive procfs checks, shared settings lock, durable attempt/history, old files, read-only application remount confirmation and one correlated unload/load are enforced. Active unload and automatic retry are refused. Local ZIPs need the same pinned digest. No generic reset or editable settings are exposed.",
+    "exit_criteria": "Verify the new transaction, procfs observations, fresh missing-registration response and UI on this HU. Qualify interrupted publication and a reviewed restore path before claiming automatic rollback or power-loss recovery. Add adapters for other baselines/firmware explicitly.",
+    "validation": "tests/test_store_install.py; tests/test_process_modules.py; Android tests/test_store_installer.py; QNX build, pinned assets and APK build/lint. Runtime target qualification is pending; see docs/UI_UPGRADE.md."
+  },
+  {
+    "id": "PM030",
+    "title": "Live store unload is an unqualified one-time experiment",
+    "status": "partial",
+    "enforcement": "APK 0.14.36 adds a separate confirmed unload-only experiment for the pinned firmware and complete known store kits. It requires a loaded positive stable module control and consumed native trial, journals before one correlated NpmManager/RO unload, and observes PID/start-time/module state for at least 20 seconds. It sends no load, arm, reset, remount or restart; unknown completion is not retried. The durable unload attempt blocks repeat tests and new file installation. Cleanup is restricted to legacy nbtpm-removed copies.",
+    "exit_criteria": "Resolve in-flight dispatcher/callback and destructor/dlclose ordering; review actual HU results. Qualify safe stop/unload and a separate controlled reload before exposing normal plugin enable/disable. A 20-second observation or ResultAck alone is insufficient.",
+    "validation": "tests/test_store_unload.py; Android tests/test_store_unload_probe.py and tests/test_old_version_cleanup.py; QNX and APK builds; local pinned firmware disassembly. No live unload has yet run on this HU. See docs/LIVE_UNLOAD.md."
   }
 ]

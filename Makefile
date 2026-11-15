@@ -41,6 +41,10 @@ build/lab/nbtpm-manual-load: src/manual_discovery.cpp src/manual_protocol.hpp sr
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LOAD_CHECK -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
 build/lab/nbtpm-registered-start: src/manual_discovery.cpp src/manual_protocol.hpp src/registered_start.hpp src/fs.hpp src/settings.hpp src/operation_lock.hpp src/engine.hpp src/package.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp Makefile | build/lab
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_REGISTERED_CHECK -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
+build/lab/nbtpm-store-install: src/manual_discovery.cpp src/store_install.hpp src/store_baseline.hpp src/store_install_pins.hpp src/qnx_process.hpp src/process_modules.hpp src/manual_protocol.hpp src/fs.hpp src/settings.hpp src/operation_lock.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp Makefile | build/lab
+	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_STORE_INSTALL -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
+build/lab/nbtpm-store-unload: src/manual_discovery.cpp src/store_unload.hpp src/store_baseline.hpp src/store_install_pins.hpp src/qnx_process.hpp src/process_modules.hpp src/manual_protocol.hpp src/fs.hpp src/settings.hpp src/operation_lock.hpp hmi/approved_profiles.hpp Makefile | build/lab
+	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_STORE_UNLOAD -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
 test:
 	python3 tests/test_manager.py
 	python3 tests/test_boot_guard.py
@@ -59,3 +63,7 @@ test:
 	python3 tests/test_ui_catalog.py
 	python3 tests/test_ui_resources.py
 	python3 tests/test_ui_hmi.py
+	python3 tests/test_process_modules.py
+	python3 tests/test_store_install.py
+	python3 tests/test_store_unload.py
+	python3 tests/test_store_unload_transport.py
