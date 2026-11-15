@@ -6,7 +6,8 @@
 #include <vector>
 namespace npm { namespace manual {
 // HMIControl/PluginLoad in the reviewed HMI. No arbitrary plugin or location input.
-enum { FBlock = 0xcf, Load = 0xc32, StartResultAck = 6, ResultAck = 13, MaxRegistry = 1024 };
+enum { FBlock = 0xcf, Load = 0xc32, VersionFunction = 0xc04, VersionGet = 1,
+      VersionStatus = 0xc, VersionError = 0xf, StartResultAck = 6, ResultAck = 13, MaxRegistry = 1024 };
 inline uint16_t le16(const uint8_t* p) { return uint16_t(p[0] | (uint16_t(p[1]) << 8)); }
 inline uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
 struct IncomingStream {
@@ -39,6 +40,23 @@ inline bool registrationResponse(const IncomingStream& view,const uint8_t* raw,u
        view.cursor || view.used!=6 || view.capacity<6 || view.capacity>8192)return false;
     return registrationReply(raw,6,client,address);
 }
+// One fixed HMIVersionInfo Get. The first payload byte is 1 so the stock reply
+// writer sends Status without walking its version-string list. 00 00 is not emitted.
+inline void append16(std::vector<uint8_t>& p,uint16_t v){p.push_back(uint8_t(v));p.push_back(uint8_t(v>>8));}
+inline void append32(std::vector<uint8_t>& p,uint32_t v){for(int i=0;i<4;++i)p.push_back(uint8_t(v>>(8*i)));}
+inline std::vector<uint8_t> versionQuery(uint32_t client,uint16_t destination,uint16_t source,uint8_t instance){
+    std::vector<uint8_t> p;
+    if(client==0xffffffffU || !destination || destination==0xffff || !source || source==0xffff || instance==255)return p;
+    append32(p,client);
+    append32(p,0);append32(p,1);append32(p,0);
+    append16(p,destination);append16(p,source);
+    p.push_back(uint8_t(FBlock));p.push_back(instance);
+    append16(p,uint16_t(VersionFunction));
+    p.push_back(uint8_t(VersionGet));p.push_back(0);p.push_back(0);p.push_back(0);
+    append32(p,0);append32(p,2);p.push_back(1);p.push_back(0);
+    return p;
+}
+enum VersionView { VersionUnrelated, VersionStatusSeen, VersionErrorSeen, VersionUnexpected };
 inline bool attributePayload(const uint8_t* raw, uint32_t capacity, uint32_t used, uint32_t cursor,
                              uint32_t type, uint32_t error, const uint8_t*& p, size_t& n) {
     p=0;n=0;
@@ -78,6 +96,21 @@ inline bool registry(const uint8_t* p, size_t n, std::vector<Target>& targets) {
         if (found.size() > 16) return false;
     }
     targets.swap(found); return true;
+}
+// One information MessageType. The 11:42 log delivers 0x80000001 as RESULT_OK
+// (0x200), the same type as registration. Unrelated bus traffic is ignored.
+// A matching header with any other body is unexpected and must not be retried.
+inline VersionView versionStatus(const IncomingStream& view,const uint8_t* raw,const Target& target,uint16_t our){
+    if(view.id!=0x80000001U || view.type!=0x200 || view.error || view.cursor ||
+       view.used<34 || view.used>256 || view.capacity<view.used || view.capacity>8192 || !raw)return VersionUnrelated;
+    if(!target.address || target.address==0xffff || target.instance==255 || !our || our==0xffff)return VersionUnexpected;
+    if(le16(raw+14)!=target.address || le16(raw+12)!=our || raw[16]!=FBlock || raw[17]!=target.instance ||
+       le16(raw+18)!=VersionFunction)return VersionUnrelated;
+    uint32_t bytes=le32(raw+28);
+    if(bytes>view.used-32)return VersionUnexpected;
+    if(raw[20]==VersionError)return VersionErrorSeen;
+    if(raw[20]!=VersionStatus || bytes!=2 || raw[32]!=1 || raw[33]!=0)return VersionUnexpected;
+    return VersionStatusSeen;
 }
 enum Reply { Unrelated, Success, Refused, Malformed };
 // A timeout has no success meaning. A caller must also correlate its DSI session/sequence.

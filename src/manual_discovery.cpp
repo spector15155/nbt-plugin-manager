@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// Separate process. Default build subscribes only. The optional registration check
-// sends only fixed DSI requests F and 10; neither build can send MOST messages.
+// Separate process. Default build subscribes only. Registration sends DSI requests
+// F and 10. The version build adds one HMIVersionInfo Get and one information
+// subscription; it does not walk the version-string list or load a plugin.
+#if defined(NBTPM_VERSION_CHECK)
+#define NBTPM_HAS_OUTPUT 1
+#define NBTPM_VERSION_QUERY 1
+#elif defined(NBTPM_REGISTRATION_CHECK)
+#define NBTPM_HAS_OUTPUT 1
+#define NBTPM_VERSION_QUERY 0
+#else
+#define NBTPM_HAS_OUTPUT 0
+#define NBTPM_VERSION_QUERY 0
+#endif
 #include "fs.hpp"
 #include "manual_protocol.hpp"
 #include <dlfcn.h>
@@ -13,7 +24,7 @@ typedef void (*ClientCtor)(void*, const char*, const char*, int, int);
 typedef void (*Add)(void*, void*);
 typedef void (*Notify)(void*, unsigned);
 struct Adapter { Ctor connection, start; ClientCtor client; Add add; Notify notify; void** table; } api;
-#ifdef NBTPM_REGISTRATION_CHECK
+#if NBTPM_HAS_OUTPUT
 typedef void (*StreamCtor)(void*,void*,void*,int,unsigned,unsigned,unsigned,const void*,const void*,int);
 typedef void (*StreamWrite)(void*,const void*,unsigned);
 typedef int (*StreamSend)(void*,int);
@@ -22,6 +33,15 @@ const int registrationSequence=0x4e504d31;
 bool registrationSent=false,registrationSeen=false,unregisterSent=false;
 uint32_t registeredClient=0xffffffffU;uint16_t registeredDevice=0;
 int registrationSendRc=-999,unregisterSendRc=-999;
+#if NBTPM_VERSION_QUERY
+const int versionSequence=0x4e504d32;
+bool versionSubmitted=false,versionSeen=false;
+int versionSendRc=-999;unsigned versionOperation=0;
+uint16_t versionSource=0,versionDestination=0;
+int versionRequest();
+void releaseClient();
+#endif
+int registrationRequest(bool remove);
 #endif
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 bool attached = false, subscribed = false, gotDevice = false, gotComm = false, gotRegistry = false;
@@ -33,7 +53,9 @@ const char* currentStage = "preflight";
 void stage(const char* value) { pthread_mutex_lock(&lock); currentStage=value; pthread_mutex_unlock(&lock); }
 void __attribute__((noreturn)) finish(const char* status) {
     pthread_mutex_lock(&lock);
-#ifdef NBTPM_REGISTRATION_CHECK
+#if NBTPM_VERSION_QUERY
+    printf("NBTPM-MANUAL-VERSION-1\n");
+#elif NBTPM_HAS_OUTPUT
     printf("NBTPM-MANUAL-REGISTRATION-1\n");
 #else
     printf("NBTPM-MANUAL-DISCOVERY-2\n");
@@ -44,13 +66,21 @@ void __attribute__((noreturn)) finish(const char* status) {
     printf("last_id=%u\nlast_type=%u\nlast_capacity=%u\nlast_size=%u\nlast_cursor=%u\nlast_error=%u\ntargets=%u\n",
            unsigned(lastId),unsigned(lastType),unsigned(lastCapacity),unsigned(lastSize),unsigned(lastCursor),unsigned(lastError),unsigned(targets.size()));
     for (size_t i = 0; i < targets.size(); ++i) printf("target=%u,%u\n", unsigned(targets[i].address), unsigned(targets[i].instance));
-#ifdef NBTPM_REGISTRATION_CHECK
+#if NBTPM_VERSION_QUERY
+    printf("registration_requests=%u\nregistration_sequence=%u\nregistration_send_rc=%d\nregistration_seen=%u\nregistered_client=%u\nregistered_device=%u\nunregister_requests=%u\nunregister_send_rc=%d\nmost_messages_requested=%u\nversion_requests=%u\nversion_send_rc=%d\nversion_seen=%u\nversion_operation=%u\nversion_source=%u\nversion_destination=%u\n",
+           registrationSent?1:0,unsigned(registrationSequence),registrationSendRc,registrationSeen?1:0,
+           unsigned(registeredClient),unsigned(registeredDevice),unregisterSent?1:0,unregisterSendRc,
+           versionSubmitted?1:0,versionSubmitted?1:0,versionSendRc,versionSeen?1:0,versionOperation,
+           unsigned(versionSource),unsigned(versionDestination));
+#elif NBTPM_HAS_OUTPUT
     printf("registration_requests=%u\nregistration_sequence=%u\nregistration_send_rc=%d\nregistration_seen=%u\nregistered_client=%u\nregistered_device=%u\nunregister_requests=%u\nunregister_send_rc=%d\nmost_messages_requested=0\n",
            registrationSent?1:0,unsigned(registrationSequence),registrationSendRc,registrationSeen?1:0,
            unsigned(registeredClient),unsigned(registeredDevice),unregisterSent?1:0,unregisterSendRc);
 #endif
     printf("load_requests=0\npersistent_writes_requested=0\nstartup_approved=0\n");
-#ifdef NBTPM_REGISTRATION_CHECK
+#if NBTPM_VERSION_QUERY
+    printf("END-NBTPM-MANUAL-VERSION\n");
+#elif NBTPM_HAS_OUTPUT
     printf("END-NBTPM-MANUAL-REGISTRATION\n");
 #else
     printf("END-NBTPM-MANUAL-DISCOVERY\n");
@@ -65,7 +95,12 @@ void* deadline(void*) {
     for (;;) {
         nanosleep(&pause, 0);
         if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) finish("clock_failed");
-        if (now.tv_sec - start.tv_sec >= 20) finish("timeout");
+        if (now.tv_sec - start.tv_sec >= 20) {
+#if NBTPM_VERSION_QUERY
+            releaseClient();
+#endif
+            finish("timeout");
+        }
     }
     return 0;
 }
@@ -80,7 +115,7 @@ void componentAttached(void* self) {
     stage("attributes");
 }
 void componentDetached(void*) { finish("detached"); }
-#ifdef NBTPM_REGISTRATION_CHECK
+#if NBTPM_HAS_OUTPUT
 // Only invoked on the DSI callback thread. No caller-controlled request ID or bytes.
 int registrationRequest(bool remove) {
     std::vector<uint8_t> p=remove?std::vector<uint8_t>():npm::manual::registrationPayload();
@@ -97,6 +132,40 @@ int registrationRequest(bool remove) {
             remove?16:15,unsigned(registrationSequence),unsigned(npm::manual::le32(s+8)),unsigned(npm::manual::le32(s+0x50)),rc);
     output.destroy(stream);return rc;
 }
+#if NBTPM_VERSION_QUERY
+void releaseClient() {
+    pthread_mutex_lock(&lock);
+    bool drop=registrationSeen && registeredClient!=0xffffffffU && !unregisterSent;
+    if(drop)unregisterSent=true;
+    pthread_mutex_unlock(&lock);
+    if(!drop)return;
+    int rc=registrationRequest(true);
+    pthread_mutex_lock(&lock);unregisterSendRc=rc;pthread_mutex_unlock(&lock);
+}
+int versionRequest() {
+    uint32_t client;uint16_t destination=0,source=0;uint8_t instance=255;bool one=false;
+    pthread_mutex_lock(&lock);
+    client=registeredClient;source=registeredDevice;one=targets.size()==1;
+    if(one){destination=targets[0].address;instance=targets[0].instance;}
+    pthread_mutex_unlock(&lock);
+    std::vector<uint8_t> p=one?npm::manual::versionQuery(client,destination,source,instance):std::vector<uint8_t>();
+    if(p.empty())return -997;
+    uint64_t storage[0x200/8]={0};void* stream=storage;
+    char* c=static_cast<char*>(clientObject);
+    output.construct(stream,c+0x130,c+0x138,*reinterpret_cast<int*>(c+0x140),
+                     0x100,7,2,c+0x110,c+0x118,versionSequence);
+    output.write(stream,&p[0],unsigned(p.size()));
+    const uint8_t* s=static_cast<const uint8_t*>(stream);
+    int rc=-998;
+    if(!npm::manual::le32(s+0x50) && npm::manual::le32(s+8)==p.size()){
+        pthread_mutex_lock(&lock);versionSubmitted=true;pthread_mutex_unlock(&lock);
+        rc=output.send(stream,-1);
+    }
+    fprintf(stderr,"DSI version transport: request=2 sequence=%u bytes=%u stream_error=%u send_rc=%d\n",
+            unsigned(versionSequence),unsigned(npm::manual::le32(s+8)),unsigned(npm::manual::le32(s+0x50)),rc);
+    output.destroy(stream);return rc;
+}
+#endif
 #endif
 void __attribute__((noreturn)) rejectPayload(const char* status, uint32_t id, const uint8_t* p, size_t n) {
     // Only after metadata bounds passed. Keep rejected fixed-attribute diagnostics finite.
@@ -110,7 +179,7 @@ void data(void* self, void* stream) {
     npm::manual::IncomingStream view;
     if (!npm::manual::incomingStream(s,0x54,view)) finish("invalid_data");
     uint32_t id=view.id;
-#ifdef NBTPM_REGISTRATION_CHECK
+#if NBTPM_HAS_OUTPUT
     if(id==0x80000000U){
         fprintf(stderr,"DSI registration reply: sequence=%u type=%u capacity=%u used=%u cursor=%u error=%u\n",
                 unsigned(view.sequence),unsigned(view.type),unsigned(view.capacity),unsigned(view.used),unsigned(view.cursor),unsigned(view.error));
@@ -125,11 +194,54 @@ void data(void* self, void* stream) {
         registrationSeen=true;registeredClient=client;registeredDevice=address;
         pthread_mutex_unlock(&lock);
         if(client==0xffffffffU)finish("registration_refused");
+#if NBTPM_VERSION_QUERY
+        pthread_mutex_lock(&lock);
+        bool again=versionSubmitted;
+        pthread_mutex_unlock(&lock);
+        if(again)finish("duplicate_registration");
+        // The server stub drops information 0x80000001 when no subscriber is
+        // recorded. Subscribe after this registration is accepted, then send once.
+        stage("info_subscribe");
+        api.notify(self,0x80000001U);
+        stage("version_request");
+        int rc=versionRequest();
+        pthread_mutex_lock(&lock);versionSendRc=rc;pthread_mutex_unlock(&lock);
+        if(rc!=0){releaseClient();finish("version_send_failed");}
+        stage("version_reply");
+        return;
+#else
         stage("unregister_client");
         pthread_mutex_lock(&lock);unregisterSent=true;pthread_mutex_unlock(&lock);
         int rc=registrationRequest(true);
         pthread_mutex_lock(&lock);unregisterSendRc=rc;pthread_mutex_unlock(&lock);
         finish(rc==0?"complete":"unregister_send_failed");
+#endif
+    }
+#endif
+#if NBTPM_VERSION_QUERY
+    if(id==0x80000001U){
+        pthread_mutex_lock(&lock);
+        bool ready=versionSubmitted && versionSendRc==0 && !versionSeen && targets.size()==1;
+        bool again=versionSeen;
+        npm::manual::Target target=(ready||again)&&targets.size()==1?targets[0]:npm::manual::Target();
+        uint16_t ours=registeredDevice;
+        pthread_mutex_unlock(&lock);
+        if(!ready){
+            if(!again)return;
+            const uint8_t* prior=reinterpret_cast<const uint8_t*>(uintptr_t(view.address));
+            if(npm::manual::versionStatus(view,prior,target,ours)==npm::manual::VersionUnrelated)return;
+            finish("duplicate_reply");
+        }
+        const uint8_t* raw=reinterpret_cast<const uint8_t*>(uintptr_t(view.address));
+        npm::manual::VersionView verdict=npm::manual::versionStatus(view,raw,target,ours);
+        if(verdict==npm::manual::VersionUnrelated)return;
+        pthread_mutex_lock(&lock);
+        versionSeen=true;versionOperation=raw&&view.used>20?raw[20]:0;
+        versionSource=target.address;versionDestination=ours;
+        lastId=id;lastType=view.type;lastCapacity=view.capacity;lastSize=view.used;lastCursor=view.cursor;lastError=view.error;
+        pthread_mutex_unlock(&lock);
+        releaseClient();
+        finish(verdict==npm::manual::VersionStatusSeen?"complete":verdict==npm::manual::VersionErrorSeen?"version_error":"unexpected_payload");
     }
 #endif
     if (id != 0xc0000000U && id != 0xc0000001U && id != 0xc0000002U) return;
@@ -150,14 +262,24 @@ void data(void* self, void* stream) {
     bool complete = gotDevice && gotComm && gotRegistry;
     pthread_mutex_unlock(&lock);
     if (complete) {
-#ifdef NBTPM_REGISTRATION_CHECK
+#if NBTPM_HAS_OUTPUT
+#if NBTPM_VERSION_QUERY
+        pthread_mutex_lock(&lock);
+        bool ready=comm==1 && targets.size()==1;
+        bool already=registrationSent;
+        if(ready && !already)registrationSent=true;
+        pthread_mutex_unlock(&lock);
+        if(!ready)finish("not_ready");
+        if(already)return;
+#else
         pthread_mutex_lock(&lock);
         bool already=registrationSent;
         if(!already)registrationSent=true;
         pthread_mutex_unlock(&lock);
         if(already)return;
+#endif
         stage("register_client");
-        // Registration has its own direct information reply; no global info subscription.
+        // Registration has its own direct information reply.
         int rc=registrationRequest(false);
         pthread_mutex_lock(&lock);registrationSendRc=rc;pthread_mutex_unlock(&lock);
         if(rc!=0)finish("registration_send_failed");
@@ -179,7 +301,9 @@ void pin(const char* path, const char* expected) {
 }
 }
 int main(int argc, char** argv) {
-#ifdef NBTPM_REGISTRATION_CHECK
+#if NBTPM_VERSION_QUERY
+    if (argc != 2 || strcmp(argv[1],"version-check")) return 1;
+#elif NBTPM_HAS_OUTPUT
     if (argc != 2 || strcmp(argv[1],"register-check")) return 1;
 #else
     if (argc != 2 || strcmp(argv[1],"discover")) return 1;
@@ -207,7 +331,7 @@ int main(int argc, char** argv) {
         api.add=symbol<Add>(lib,"_ZN14CDSIConnection3addER10CDSIClient");
         api.notify=symbol<Notify>(lib,"_ZN10CDSIClient15setNotificationEj");
         api.table=symbol<void**>(lib,"_ZTV10CDSIClient");
-#ifdef NBTPM_REGISTRATION_CHECK
+#if NBTPM_HAS_OUTPUT
         output.construct=symbol<StreamCtor>(lib,"_ZN11CDSIOStreamC1ER11CDSIChannelP13CDSITCPSocketiN3DSI11RequestTypeENS4_7CommandEjRK8SPartyIDS9_i");
         output.write=symbol<StreamWrite>(lib,"_ZN11CDSIOStream5writeEPKvj");
         output.send=symbol<StreamSend>(lib,"_ZN11CDSIOStream4sendEi");

@@ -106,6 +106,22 @@ int main() {
     }
     assert(loadReply(target,0x102,0x1234,0x101,0x102,FBlock,1,Load,ResultAck,0,3)==Malformed);
     assert(loadReply(Target(),0,0x1234,0,0,FBlock,0,Load,ResultAck,ok,3)==Malformed);
+    std::vector<uint8_t> query=versionQuery(17,0x2023,0x205D,1);
+    assert(query.size()==38 && le32(&query[0])==17 && le32(&query[4])==0 && le32(&query[8])==1 && le32(&query[12])==0);
+    assert(le16(&query[16])==0x2023 && le16(&query[18])==0x205D && query[20]==0xcf && query[21]==1);
+    assert(le16(&query[22])==0xc04 && query[24]==1 && query[36]==1 && query[37]==0);
+    assert(versionQuery(0xffffffffU,0x2023,0x205D,1).empty());
+    assert(versionQuery(17,0,0x205D,1).empty());
+    unsigned char status[34]={0};
+    status[12]=0x5d;status[13]=0x20;status[14]=0x23;status[15]=0x20;status[16]=0xcf;status[17]=1;
+    status[18]=0x04;status[19]=0x0c;status[20]=0x0c;status[28]=2;status[32]=1;status[33]=0;
+    IncomingStream info={128,34,0,0x1000,0x200,0x80000001U,1,0};
+    assert(versionStatus(info,status,Target(0x2023,1),0x205D)==VersionStatusSeen);
+    info.type=0x202;assert(versionStatus(info,status,Target(0x2023,1),0x205D)==VersionUnrelated);
+    info.type=0x200;
+    status[20]=0x0f;assert(versionStatus(info,status,Target(0x2023,1),0x205D)==VersionErrorSeen);
+    status[20]=0x0c;status[14]=0x24;assert(versionStatus(info,status,Target(0x2023,1),0x205D)==VersionUnrelated);
+    status[14]=0x23;status[32]=0;assert(versionStatus(info,status,Target(0x2023,1),0x205D)==VersionUnexpected);
 }
 '''
 
