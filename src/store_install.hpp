@@ -52,7 +52,7 @@ private:
         for(unsigned i=0;i<9;++i){if(!exists(installed(i)))return false;trusted(installed(i),2*1024*1024);if(sha(installed(i))!=storeHashes[i])return false;}return true;
     }
     void checkOld() const {
-        for(unsigned i=0;i<9;++i){trusted(installed(i),2*1024*1024);need(sha(installed(i))==previousStoreHashes[i],"PM029","Only the reviewed 0.1.2 baseline can be upgraded");}
+        for(unsigned i=0;i<9;++i){trusted(installed(i),2*1024*1024);need(sha(installed(i))==previousStoreHashes[i],"PM029","Only the reviewed 0.1.3 baseline can be upgraded");}
     }
     void processCheck(){
         uint64_t dev=0,ino=0;struct stat s;
@@ -182,7 +182,7 @@ public:
         if(fresh){for(unsigned i=0;i<3;++i)absent(state(markers[i]));absent(state("registered-start-attempt"));absent(l.configPath());}
         else {
             for(unsigned i=0;i<3;++i)oldState[i]=privateText(state(markers[i]),4096);
-            need(oldState[0]==fp+"\nf1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094\n4d37427d55d0787cc80a1dc57e0fa47c90851c673d02f2cccb25561293b5f40b\n" && oldState[2]==fp+"\n","PM029","Previous native trial identity differs");
+            need(oldState[0]==fp+"\n"+std::string(previousStoreHashes[1])+"\n"+previousStoreHashes[0]+"\n" && oldState[2]==fp+"\n","PM029","Previous native trial identity differs");
             std::istringstream previous(oldState[1]);std::string magic,previousFp,extra;long issued=0;
             need(bool(previous>>magic>>previousFp>>issued) && !(previous>>extra) && magic=="NBTPM-BOOT-ATTEMPT-1" && previousFp==fp && issued>0 && issued<=2147483647L && issued<=(long)time(NULL),"PM029","Previous checkpoint identity differs");
             need(privateText(l.configPath(),4096)=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM029","Unexpected device profile");

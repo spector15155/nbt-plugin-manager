@@ -5,7 +5,7 @@ APK 0.14.34 has one **Install / update store** action. Store 0.1.3 contains the 
 ## Supported state
 
 - Reviewed HU firmware fingerprint `fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df82408f2`.
-- Fresh installation, or the exact nine-file 0.1.2 baseline with its matching consumed native trial and deny-local-packages profile.
+- Fresh installation, or the exact nine-file 0.1.3 baseline already installed on this HU, with its matching consumed native trial and deny-local-packages profile. APK 0.14.42 carries this baseline. The previous trial record must match that installed kit, not the older 0.1.2 library hash. APK 0.14.34 still accepts only the previous 0.1.2 files.
 - Writable settings, no disable/safe-mode/pending state or active arm. An uncertain state blocks installation except for the narrowly validated preparation failures described below.
 - No mapped store library in a stable, fully resolved HMI procfs snapshot. Incomplete coverage fails closed. `autoStart=no` skips the reviewed automatic library-load path; an earlier manual launch remains mapped until restart.
 - The selected ZIP must match the new kit digest compiled into the APK-pinned installer. Unknown builds cannot enter this adapter.

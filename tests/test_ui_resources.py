@@ -13,6 +13,12 @@ class UiResourcesTests(unittest.TestCase):
  def setUp(self):
     self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.out=Path(self.temp.name)
     resources.generate(self.out);self.xml=E.parse(self.out/'NpmManager.xml').getroot()
+ def test_dynamic_text_uses_data_models_and_the_entry_previews_its_screen(self):
+    self.assertIsNone(self.xml.find('.//raStringModel'))
+    self.assertEqual(len(self.xml.findall('.//raDataModel')),161)
+    entry=self.xml.find('.//entryButton');self.assertEqual(entry.get('previewModel'),'13')
+    preview=self.xml.find('.//raPreviewModel');self.assertEqual(preview.get('modelType'),'StatePreview');self.assertEqual(preview.get('previewState'),'10')
+    self.assertIsNotNone(self.xml.find('.//hmiState[@id="10"]'))
  def test_main_screen_contains_only_installed_rows_and_status(self):
     home=self.xml.find('.//hmiState[@id="10"]');components=home.find('components')
     self.assertEqual(len(components.findall('button')),32);self.assertEqual(len(components.findall('label')),1)
