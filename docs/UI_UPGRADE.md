@@ -1,11 +1,11 @@
 # Store installation and updates
 
-APK 0.14.34 has one **Install / update store** action. Store 0.1.3 contains the new installed-plugin browser. ZIP selection remains optional. The app performs the checks itself; no separate upgrade-inspection or permission buttons are required.
+APK 0.14.44 has one **Install / update store** action. Store 0.1.4 fixes the inventory-helper launch path and result collection. ZIP selection remains optional. The app performs the checks itself; no separate upgrade-inspection or permission buttons are required.
 
 ## Supported state
 
 - Reviewed HU firmware fingerprint `fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df82408f2`.
-- Fresh installation, or the exact nine-file 0.1.3 baseline already installed on this HU, with its matching consumed native trial and deny-local-packages profile. APK 0.14.42 carries this baseline. The previous trial record must match that installed kit, not the older 0.1.2 library hash. APK 0.14.34 still accepts only the previous 0.1.2 files.
+- Fresh installation, or the exact nine-file 0.1.3 baseline already installed on this HU, with its matching consumed native trial and deny-local-packages profile. APK 0.14.43 also handles the completed installation journal for that pinned baseline. The previous trial record must match that installed kit, not the older 0.1.2 library hash. APK 0.14.34 still accepts only the previous 0.1.2 files.
 - Writable settings, no disable/safe-mode/pending state or active arm. An uncertain state blocks installation except for the narrowly validated preparation failures described below.
 - No mapped store library in a stable, fully resolved HMI procfs snapshot. Incomplete coverage fails closed. `autoStart=no` skips the reviewed automatic library-load path; an earlier manual launch remains mapped until restart.
 - The selected ZIP must match the new kit digest compiled into the APK-pinned installer. Unknown builds cannot enter this adapter.
@@ -29,7 +29,7 @@ A matching installed version is a no-op only when the load-intent journal is pre
 
 Host transaction tests cover fresh install, pinned upgrade, preservation, no-op, mapped/changed/incomplete observations, late mapping before unload, interrupted preparation and failed publication. Android tests cover all nine verified payload transfers, one native execution, reply correlation, kit matching and unknown completion. QNX compilation and APK checks do not qualify runtime UI behavior, procfs behavior, DSI missing-entry handling or power-loss recovery on this HU. Vehicle verification remains outstanding.
 
-Native transaction integration tests use the real pinned kits. Before replacing the old Android asset, retain its 0.1.2 `manager.zip` as `build/ui-preview/previous-manager.zip`; build the new kit as `build/ui-preview/manager.zip`. These integration tests skip if either kit is unavailable. Module-policy tests need only a host compiler and OpenSSL.
+Native transaction integration tests use the real pinned kits. Retain the exact installed baseline `manager.zip` as `build/ui-preview/previous-manager.zip`; build the new kit as `build/ui-preview/manager.zip`. The old archive must match every hash in `src/store_baseline.hpp`; a stale 0.1.2 archive is refused by test setup. These integration tests skip if either kit is unavailable. Module-policy tests need only a host compiler and OpenSSL.
 
 ## RAM precheck fix: APK 0.14.37
 
@@ -66,3 +66,23 @@ The new adapter accepts an existing preparation only when it is complete: exactl
 Only after those checks may the adapter restore and verify the application volume read-only, then repeat process/file checks under the shared lock. It leaves the old preparation directory untouched and archives a `staging-retained` reference alongside the old records. A new operation copies fresh verified RAM inputs into a different private directory; it never reuses or executes the retained files. Failure to verify RO or finish archival keeps the stop state. This does not resume an unload/load attempt or qualify power-loss recovery.
 
 Local tests reproduce failure after all preparation copies and before RO confirmation. They check preserved old staging bytes, separate new publication, missing/corrupt/extra files, bad backups, symlinks/hardlinks, directory/file permissions, an advanced journal, RO-query failure and archival-write failure. Actual retained contents, QNX RO remount and the new UI still need verification on the HU.
+
+## Completed baseline journal: APK 0.14.43
+
+The current attempt in `nbt-session-20261116-082124.log.txt` stops before DSI registration with `Unrecognized previous preparation intent`. The retained history also records the successful 0.14.40 installation of kit `77f984ac57564ab078f85c62b7c0369e9de40ff21ad4ecfba69c0a9724551c07`: files published, one unload/load acknowledged, and application RW/RO modes verified. APK 0.14.42 carries a different kit (`89784b201939d0dbe67db58e91809a751faed1e6d247a073ac7fc0647573d48b`) with corrected data-model resources. Its old preparation-only handler incorrectly treats the completed baseline intent as a failed same-kit operation.
+
+The adapter now distinguishes these states. For the exact installed baseline only, it verifies all nine files, firmware, matching consumed trial and profile, inactive HMI and RO application volume under the shared lock. The baseline intent must match its kit and operation exactly. Its original history must contain matching `preparing`, `prepared`, `publishing`, `files-installed`, `trial-issued` and `load-intent` records, plus either all three previous-trial records or none. Extra, missing, unsafe or mismatched records block the operation.
+
+The old global intent is renamed into that same history as `completed-install-attempt` and synced. No backup, trial, native attempt or phase is deleted. A separate new-kit transaction can then begin. This does not qualify startup health or replay the old launch; the installed library must already be absent from HMI. Same-version no-op behavior and the narrower failed-preparation rules remain unchanged. Incomplete publication, unknown kits and active/uncertain/disabled state still block progress.
+
+Tests cover completed-history archival, preservation of old records, cancellation after archival without rearming, a subsequent explicit installation, each missing phase, changed operation, extra records, unsafe metadata, partial previous-trial history, stop markers, failed RO query and failed rename. The test archive is checked against the compiled baseline to prevent testing against a stale older kit. The new transition and corrected UI resources still need target verification; collection/polling behavior needs manager logs if the screen remains unchanged.
+
+## Inventory reader: APK 0.14.44 / store 0.1.4
+
+Log `nbt-session-20261116-101913.log.txt` confirms kit 89784b20 installation, correlated unload/load success and both RO confirmations. The user then reports the UI cannot start `/opt/nbtpm/nbtpm`; Read manager logs returns an empty file. The previous parent-side spawn failure was never written into that file and omitted its error code, so the exact target failure is not established.
+
+The QNX path now uses native spawn with stdin mapped to /dev/null, stdout/stderr to the validated private log, and explicit signal defaults/mask, following the NBT-AAD daemon launch pattern. Its environment contains only the fixed PATH, known library directories and locale. It inherits no HMI loader overrides or preload/debug-output settings. Metadata and the actual return/error code are logged before the parent closes its log descriptor. The host test captures the QNX branch arguments and an EACCES failure; cross-compilation is not a target success claim.
+
+UI catalog schema 2 binds each response to both HMI PID and a new per-request token. The UI polls that validated response independently of waitpid, because a process-wide HMI reaper may produce ECHILD. An old response cannot satisfy a new request. Waiting ends after 20 seconds with an explicit error; no child kill, restart or automatic retry is issued. Child reaping is best effort, and inactive checks remain mandatory for updates. Core and HMI are rebuilt and distributed as a paired kit; a new library must not be mixed with an old helper.
+
+The pinned baseline is now the exact installed 89784b20 resource kit; the new store has a different digest and version 0.1.4-dev. The successful old installation intent is preserved through the completed-history path. Startup guards, optional unload limits and package restrictions remain. The actual cause of the former spawn refusal and operation of the replacement reader still need a target log.

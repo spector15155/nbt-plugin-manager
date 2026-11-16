@@ -5,6 +5,14 @@ ROOT=Path(__file__).resolve().parents[1]
 DRIVER=r'''
 #define NBTPM_LAB
 #define NBTPM_HOST
+#include <unistd.h>
+inline void uiFixtureSync(){}
+#define sync uiFixtureSync
+#include <sys/wait.h>
+#include <errno.h>
+int waitMode=0;
+pid_t readerWait(pid_t pid,int* status,int){if(waitMode==1){errno=ECHILD;return -1;}if(waitMode==2){*status=0;return pid;}return 0;}
+#define waitpid readerWait
 #include "hmi/manager.cpp"
 #include <map>
 #include <assert.h>
@@ -30,7 +38,8 @@ void PluginApp::updateModel(unsigned id,const ImageID& value){unsigned raw=0;mem
 void PluginApp::setProperty(unsigned component,unsigned id,const Parcel& value){bool raw=false;value.readBool(raw);fixture::properties[component*100UL+id]=raw;}
 bool PluginApp::onInit(){return true;}void PluginApp::onFinalize(){}
 }
-int main(){
+int main(int argc,char** argv){
+    assert(argc==2);settings=npm::SettingsRoot(argv[1]);
     unsigned char storage[sizeof(bmw::PluginApp)]={0};app=reinterpret_cast<bmw::PluginApp*>(storage);
     npm::uicatalog::Catalog data;npm::uicatalog::Row row;row.id="NbtAad";row.enabled=1;row.autostart=1;data.rows.push_back(row);
     row.id="NpmDemo";row.kind=3;row.autostart=0;data.rows.push_back(row);
@@ -46,6 +55,15 @@ int main(){
         bool blocked=false;try{render(denied);}catch(const npm::Error&){blocked=true;}assert(blocked && fixture::strings[200]=="Android Auto");}
     data.rows.clear();render(data);for(unsigned i=0;i<32;++i)assert(!fixture::properties[(400+i)*100UL+3]);
     data.rows.resize(33);bool rejected=false;try{render(data);}catch(const npm::Error&){rejected=true;}assert(rejected);
+    // HMI may reap child processes globally. A matching request-bound snapshot
+    // remains usable; a previous request must never be displayed as fresh data.
+    npm::uicatalog::Catalog snapshot;row.id="NbtAad";row.kind=0;snapshot.rows.push_back(row);
+    request=std::string(32,'b');polling=true;failed=false;readerPending=true;readerDeadline=monotonic()+20000000000ULL;
+    npm::atomicText(settings.file("ui-catalog"),npm::uicatalog::encode(snapshot,(unsigned)getpid(),request));
+    child=123;waitMode=1;poll(0);assert(child==0 && !readerPending && fixture::strings[11]=="1 installed plugins");
+    npm::atomicText(settings.file("ui-catalog"),npm::uicatalog::encode(snapshot,(unsigned)getpid(),std::string(32,'c')));
+    readerPending=true;readerDeadline=monotonic()+20000000000ULL;child=123;poll(0);assert(readerPending && !failed);
+    readerDeadline=1;poll(0);assert(!readerPending && failed && !polling && fixture::strings[11].find("timed out")!=std::string::npos);
     return 0;
 }
 '''
@@ -53,6 +71,7 @@ class HmiUiTests(unittest.TestCase):
  def test_inventory_rendering_keeps_settings_locked_and_hides_unused_rows(self):
     with tempfile.TemporaryDirectory() as temp:
         source=Path(temp)/'renderer.cpp';source.write_text(DRIVER);binary=Path(temp)/'renderer'
+        root=Path(temp)/'fixture';(root/'var/opt/nbtpm').mkdir(parents=True,mode=0o700)
         subprocess.run(['g++','-std=c++98','-Wall','-Wextra','-Werror','-Wno-deprecated-declarations','-I',str(ROOT),str(source),'-lcrypto','-ldl','-o',str(binary)],check=True)
-        subprocess.run([str(binary)],check=True,timeout=10)
+        subprocess.run([str(binary),str(root)],check=True,timeout=10)
 if __name__=='__main__':unittest.main()

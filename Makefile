@@ -16,7 +16,7 @@ build/lab/nbtpm: src/main.cpp src/engine.hpp src/package.hpp src/fs.hpp src/sett
 build/lab/nbtpm-boot-guard: src/boot_guard.cpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp src/operation_lock.hpp hmi/approved_profiles.hpp tools/check_guard_binary.py Makefile
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -static -o $@ src/boot_guard.cpp -lcrypto -lang-c++
 	python tools/check_guard_binary.py $@
-build/lab/NpmManager/libNpmManager.so: hmi/manager.cpp hmi/framework.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp src/engine.hpp src/fs.hpp src/settings.hpp src/ui_catalog.hpp
+build/lab/NpmManager/libNpmManager.so: hmi/manager.cpp hmi/reader_spawn.hpp hmi/framework.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp src/engine.hpp src/fs.hpp src/settings.hpp src/ui_catalog.hpp
 	$(QCC) -Vgcc_ntoarmv7le_gpp $(CXXFLAGS) -DNBTPM_LAB -fPIC -shared -Wl,-soname,libNpmManager.so -Wl,--allow-shlib-undefined -o $@ hmi/manager.cpp -lcrypto -lang-c++
 build/lab:
 	mkdir -p build/lab
@@ -25,7 +25,7 @@ ui-preview: build/ui-preview/nbtpm build/ui-preview/NpmManager/libNpmManager.so
 build/ui-preview/nbtpm: src/main.cpp src/ui_catalog.hpp src/engine.hpp src/package.hpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp src/operation_lock.hpp Makefile
 	python -c "from pathlib import Path;Path('build/ui-preview/NpmManager').mkdir(parents=True,exist_ok=True)"
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -o $@ src/main.cpp -lcrypto -lsocket -lang-c++
-build/ui-preview/NpmManager/libNpmManager.so: hmi/manager.cpp hmi/framework.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp src/engine.hpp src/fs.hpp src/settings.hpp src/ui_catalog.hpp Makefile
+build/ui-preview/NpmManager/libNpmManager.so: hmi/manager.cpp hmi/reader_spawn.hpp hmi/framework.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp src/engine.hpp src/fs.hpp src/settings.hpp src/ui_catalog.hpp Makefile
 	python -c "from pathlib import Path;Path('build/ui-preview/NpmManager').mkdir(parents=True,exist_ok=True)"
 	$(QCC) -Vgcc_ntoarmv7le_gpp $(CXXFLAGS) -DNBTPM_LAB -fPIC -shared -Wl,-soname,libNpmManager.so -Wl,--allow-shlib-undefined -o $@ hmi/manager.cpp -lcrypto -lang-c++
 build/lab/nbtpm-recovery-probe: src/recovery_probe.cpp src/fs.hpp src/settings.hpp src/volume.hpp tools/check_guard_binary.py Makefile | build/lab
@@ -63,6 +63,7 @@ test:
 	python3 tests/test_ui_catalog.py
 	python3 tests/test_ui_resources.py
 	python3 tests/test_ui_hmi.py
+	python3 tests/test_reader_spawn.py
 	python3 tests/test_process_modules.py
 	python3 tests/test_ram_payload.py
 	python3 tests/test_store_install.py

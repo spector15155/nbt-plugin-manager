@@ -1,6 +1,6 @@
 """Real filesystem transactions with synthetic HMI identity; no vehicle or remounts."""
 from pathlib import Path
-import hashlib, os, subprocess, tempfile, unittest, zipfile
+import hashlib, os, re, subprocess, tempfile, unittest, zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
 DRIVER=r'''
@@ -38,6 +38,7 @@ int main(int argc,char**argv){
     try{
         npm::StoreInstall install(npm::Layout(argv[1]),std::string(32,'a'),123,inactive);
         if(install.isCurrent()){std::cout<<"CURRENT\n";return 0;}
+        if(mode=="preflight-only"){std::cout<<"CHECKED\n";return 0;}
         if(mode=="fail-prepare-mount"){setenv("NBTPM_FAIL","writable-readonly",1);setenv("NBTPM_FAIL_PATH","/fs/sda0",1);}
         if(mode=="fail-prepared-readonly"){setenv("NBTPM_FAIL","readonly-query",1);setenv("NBTPM_FAIL_PATH","/fs/sda0",1);setenv("NBTPM_FAIL_NTH","2",1);}
         install.begin();
@@ -57,6 +58,9 @@ class StoreInstallTests(unittest.TestCase):
     subprocess.run(['g++','-std=c++98','-DNBTPM_HOST','-Wall','-Wextra','-Werror','-Wno-deprecated-declarations','-I',str(ROOT/'src'),str(src),'-lcrypto','-o',str(cls.binary)],check=True)
     with zipfile.ZipFile(ROOT/'build/ui-preview/manager.zip') as z:cls.new={n:z.read(n) for n in z.namelist()}
     with zipfile.ZipFile(ROOT/'build/ui-preview/previous-manager.zip') as z:cls.old={n:z.read(n) for n in z.namelist()}
+    pins=re.findall(r'"([0-9a-f]{64})"',(ROOT/'src/store_baseline.hpp').read_text())
+    names=['libNpmManager.so','NpmManager.manifest','NpmManager.xml','NpmManager_ALL_Texts.zip','NpmManager_ALL_Images.zip','nbtpm','nbtpm-inspect','nbtpm-boot-guard','bootstrap.npm']
+    assert [hashlib.sha256(cls.old[n]).hexdigest() for n in names]==pins,'previous-manager.zip must be the exact compiled baseline, not an older kit'
     cls.digest=hashlib.sha256(cls.new['bootstrap.npm']).hexdigest()
  def fixture(self,old=True):
     temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup);r=Path(temp.name)
@@ -94,6 +98,59 @@ class StoreInstallTests(unittest.TestCase):
     r=self.fixture(False);self.run_install(r)
     self.assertTrue((r/'var/opt/nbtpm/device.conf').is_file());self.assertTrue((r/'var/opt/nbtpm/boot-attempt').is_file())
     self.assertIn(b'<autoStart>no</autoStart>',(r/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest').read_bytes())
+ def completed_installation(self,r):
+    settings=r/'var/opt/nbtpm';old_digest=hashlib.sha256(self.old['bootstrap.npm']).hexdigest()
+    old_history=settings/('store-install-'+old_digest[:16]);old_history.mkdir(mode=0o700)
+    intent='NBTPM-STORE-INSTALL-1\n'+old_digest+'\n'+'b'*32+'\n'
+    p=settings/'store-install-attempt';p.write_text(intent);p.chmod(0o600)
+    frame='NBTPM-STORE-INSTALL-1\n'+'b'*32+'\n'+old_digest+'\n'
+    for phase in ['preparing','prepared','publishing','files-installed','trial-issued','load-intent']:
+        p=old_history/phase;p.write_text(frame);p.chmod(0o600)
+    for marker in ['boot-trial','boot-attempt','hmi-attempt']:
+        p=old_history/('previous-'+marker);p.write_bytes((settings/marker).read_bytes());p.chmod(0o600)
+    return settings,old_history,intent
+ def test_completed_old_installation_intent_is_preserved_before_new_kit_upgrade(self):
+    r=self.fixture();settings,old_history,intent=self.completed_installation(r)
+    before={p.name:p.read_bytes() for p in old_history.iterdir()};old_attempt=(settings/'hmi-attempt').read_bytes()
+    result=self.run_install(r);self.assertIn('NBTPM-STORE-PREVIOUS-1',result.stderr)
+    self.assertEqual((old_history/'completed-install-attempt').read_text(),intent)
+    for name,data in before.items():self.assertEqual((old_history/name).read_bytes(),data)
+    history=settings/('store-install-'+self.digest[:16]);self.assertTrue((history/'load-intent').is_file())
+    self.assertEqual((history/'previous-hmi-attempt').read_bytes(),old_attempt)
+    self.assertIn(self.digest,(settings/'store-install-attempt').read_text())
+ def test_archival_alone_does_not_reset_trial_and_next_explicit_install_can_continue(self):
+    r=self.fixture();settings,old_history,intent=self.completed_installation(r)
+    before={name:(settings/name).read_bytes() for name in ['boot-trial','boot-attempt','hmi-attempt']}
+    self.run_install(r,'preflight-only')
+    for name,data in before.items():self.assertEqual((settings/name).read_bytes(),data)
+    self.assertFalse((settings/'hmi-arm').exists());self.assertFalse((settings/'store-install-attempt').exists())
+    self.assertEqual((old_history/'completed-install-attempt').read_text(),intent)
+    self.run_install(r)
+ def test_completed_history_needs_all_matching_phases_and_private_metadata(self):
+    cases=['missing-'+p for p in ['preparing','prepared','publishing','files-installed','trial-issued','load-intent']]
+    cases+=['wrong-phase','wrong-intent','extra-record','unsafe-history','symlink','hardlink','partial-prior-trial','volume-uncertain','active-arm','readonly-failed','archive-rename-failed']
+    for case in cases:
+        with self.subTest(case=case):
+            r=self.fixture();settings,old_history,intent=self.completed_installation(r)
+            if case.startswith('missing-'):(old_history/case[8:]).unlink()
+            elif case=='wrong-phase':(old_history/'load-intent').write_text('another operation')
+            elif case=='wrong-intent':(settings/'store-install-attempt').write_text(intent.replace('b'*32,'c'*32))
+            elif case=='extra-record':(old_history/'unknown').write_text('extra')
+            elif case=='unsafe-history':old_history.chmod(0o777)
+            elif case=='symlink':p=old_history/'load-intent';p.unlink();p.symlink_to(old_history/'preparing')
+            elif case=='hardlink':os.link(old_history/'load-intent',r/'extra-link')
+            elif case=='partial-prior-trial':(old_history/'previous-hmi-attempt').unlink()
+            elif case in ['volume-uncertain','active-arm']:
+                p=settings/('hmi-arm' if case=='active-arm' else case);p.write_text('stop');p.chmod(0o600)
+            env=dict(os.environ)
+            if case=='readonly-failed':env.update(NBTPM_FAIL='readonly-query',NBTPM_FAIL_PATH='/fs/sda0')
+            elif case=='archive-rename-failed':env.update(NBTPM_FAIL='rename',NBTPM_FAIL_PATH='store-install-attempt')
+            result=subprocess.run([str(self.binary),str(r),'normal'],env=env,capture_output=True,text=True,timeout=20)
+            self.assertEqual(result.returncode,1,result.stderr)
+            self.assertTrue((settings/'store-install-attempt').exists());self.assertTrue((settings/'hmi-attempt').exists())
+            self.assertFalse((old_history/'completed-install-attempt').exists())
+            self.assertFalse((settings/('store-install-'+self.digest[:16])).exists())
+            self.assertEqual((r/'fs/sda0/opt/nbtpm/nbtpm').read_bytes(),self.old['nbtpm'])
  def failed_preparation(self,r,complete=False):
     self.run_install(r,'fail-prepared-readonly' if complete else 'fail-prepare-mount',False)
     settings=r/'var/opt/nbtpm';history=settings/('store-install-'+self.digest[:16])

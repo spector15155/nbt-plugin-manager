@@ -6,6 +6,7 @@
 #endif
 #include "start_guard.hpp"
 #include "../src/ui_catalog.hpp"
+#include "reader_spawn.hpp"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,7 @@
 #include <sys/wait.h>
 #include <dlfcn.h>
 #include <new>
+#include <stdarg.h>
 extern char** environ;
 #ifndef RTLD_DEFAULT
 #define RTLD_DEFAULT ((void*)-2)
@@ -31,8 +33,20 @@ bool polling = false;
 bool failed = false;
 npm::SettingsRoot settings;
 npm::uicatalog::Catalog catalog;
+std::string request;
+unsigned requestSerial=0;
+uint64_t readerDeadline=0;
+bool readerPending=false;
+int readerLog=-1;
+void readerTrace(const char* format,...) throw(){
+    if(readerLog<0)return;
+    char line[640];va_list args;va_start(args,format);int n=vsnprintf(line,sizeof(line),format,args);va_end(args);
+    if(n>0){size_t size=n>=(int)sizeof(line)?sizeof(line)-1:(size_t)n;write(readerLog,line,size);}
+}
+uint64_t monotonic(){struct timespec t;return clock_gettime(CLOCK_MONOTONIC,&t)==0?uint64_t(t.tv_sec)*1000000000ULL+t.tv_nsec:0;}
+void finishReader(){readerPending=false;if(readerLog>=0){close(readerLog);readerLog=-1;}}
 void callbackFailed() throw() {
-    polling = false; failed = true;
+    polling = false; failed = true;finishReader();
     // Do not call the BMW framework again from an exception handler.
     fputs("NBT-PM: HMI callback exception; actions disabled\n", stderr);
 }
@@ -68,7 +82,7 @@ void render(const npm::uicatalog::Catalog& value) {
     message(title.str().c_str());
 }
 bool refresh() {
-    if(child>0)return false;
+    if(child>0 || readerPending || failed)return false;
     std::string log = settings.file("manager.log");
     npm::path(log);
     int flags=O_WRONLY|O_CREAT|O_APPEND|O_NONBLOCK;
@@ -80,33 +94,50 @@ bool refresh() {
     struct stat metadata;
     if(fstat(fd,&metadata)!=0 || !S_ISREG(metadata.st_mode) || metadata.st_uid!=geteuid() ||
        metadata.st_nlink!=1 || (metadata.st_mode&07777)!=0600 || metadata.st_size>1024*1024){close(fd);message("Plugin reader log is unavailable.");return false;}
-    posix_spawn_file_actions_t fa;
-    if(posix_spawn_file_actions_init(&fa)!=0){close(fd);return false;}
-    int setup=posix_spawn_file_actions_adddup2(&fa,fd,1);
-    if(!setup)setup=posix_spawn_file_actions_adddup2(&fa,fd,2);
-    if(!setup && fd>2)setup=posix_spawn_file_actions_addclose(&fa,fd);
-    if(setup){posix_spawn_file_actions_destroy(&fa);close(fd);return false;}
-    char pid[24];snprintf(pid,sizeof(pid),"%d",(int)getpid());
-    char* args[] = { (char*)"/fs/sda0/opt/nbtpm/nbtpm", (char*)"ui", (char*)"browse", pid, NULL };
-    int rc = posix_spawn(&child, args[0], &fa, NULL, args, environ);
-    posix_spawn_file_actions_destroy(&fa); close(fd);
-    if (rc != 0) { child = 0; message("PM010: cannot start /opt/nbtpm/nbtpm"); return false; }
+    readerLog=fd;
+    uint64_t now=monotonic();if(!now || ++requestSerial==0){readerTrace("NBTPM-READER-2 clock/request unavailable\n");finishReader();return false;}
+    char token[33],pid[24];snprintf(pid,sizeof(pid),"%d",(int)getpid());
+    snprintf(token,sizeof(token),"%08x%08x%08x%08x",(unsigned)getpid(),(unsigned)(now>>32),(unsigned)now,requestSerial);request=token;
+    readerTrace("NBTPM-READER-2 start parent=%s request=%s\n",pid,token);
+    try{
+        const std::string executable="/fs/sda0/opt/nbtpm/nbtpm";npm::path(executable);struct stat s=npm::regular(executable,2*1024*1024);
+        readerTrace("helper mode=%lo uid=%lu links=%lu size=%lu\n",(unsigned long)s.st_mode,(unsigned long)s.st_uid,(unsigned long)s.st_nlink,(unsigned long)s.st_size);
+        npm::need(s.st_uid==geteuid() && s.st_nlink==1 && !(s.st_mode&07022) && (s.st_mode&0100),"PM010","Unsafe or nonexecutable inventory helper");
+    }catch(const std::exception& e){readerTrace("helper refused: %.400s\n",e.what());finishReader();message("PM010: inventory helper unavailable. Read manager logs.");return false;}
+    int rc=npmreader::launch(fd,pid,token,child);
+    readerTrace("spawn rc=%d (%s) child=%d loader=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib\n",rc,rc?strerror(rc):"ok",(int)child);
+    if(rc!=0){char error[160];snprintf(error,sizeof(error),"PM010: plugin reader spawn failed (%d). Read manager logs.",rc);finishReader();message(error);return false;}
+    readerDeadline=now+20000000000ULL;readerPending=true;
     message("Reading installed plugins..."); return true;
 }
 void poll(void*) try {
     if (!app || !polling) return;
+    int outcome=0;bool exited=false;
     if (child > 0) {
         int status = 0; pid_t result = waitpid(child, &status, WNOHANG);
         if (result > 0) {
-            child = 0;
-            if(!WIFEXITED(status) || WEXITSTATUS(status)!=0)message("Could not read plugins. See manager log.");
-            else try{
-                const std::string file=settings.file("ui-catalog");npm::path(file);struct stat s=npm::regular(file,npm::uicatalog::MaxFrame);
-                npm::need(s.st_uid==geteuid() && !(s.st_mode&0077) && s.st_nlink==1,"PM028","Unsafe UI snapshot");
-                render(npm::uicatalog::decode(npm::read(file,npm::uicatalog::MaxFrame),(unsigned)getpid()));
-            }catch(const std::exception&){message("Plugin list unavailable. See manager log.");}
-        } else if (result < 0 && errno != EINTR) { child = 0; message("Plugin reader is unavailable."); }
+            child = 0;exited=true;outcome=WIFEXITED(status)?WEXITSTATUS(status):-1;
+            readerTrace("reader exited outcome=%d\n",outcome);
+        } else if(result<0 && errno!=EINTR){
+            readerTrace("reader wait errno=%d; awaiting request-bound snapshot\n",errno);
+            if(errno==ECHILD)child=0;else {exited=true;outcome=-1;child=0;}
+        }
     }
+    if(readerPending){
+        bool received=false;
+        try{
+            const std::string file=settings.file("ui-catalog");npm::path(file);struct stat s=npm::regular(file,npm::uicatalog::MaxFrame);
+            npm::need(s.st_uid==geteuid() && (s.st_mode&07777)==0600 && s.st_nlink==1,"PM028","Unsafe UI snapshot");
+            npm::uicatalog::Catalog value=npm::uicatalog::decode(npm::read(file,npm::uicatalog::MaxFrame),(unsigned)getpid(),request);
+            render(value);received=true;readerTrace("reader snapshot accepted rows=%u omitted=%u\n",unsigned(value.rows.size()),value.omitted);
+        }catch(const std::exception& e){if(exited)readerTrace("reader snapshot refused: %.400s\n",e.what());}
+        if(received)finishReader();
+        else if(exited){failed=true;finishReader();message(outcome?"Could not read plugins. Read manager logs.":"Plugin list unavailable. Read manager logs.");}
+        else {uint64_t now=monotonic();if(!now || now>=readerDeadline){
+            readerTrace("reader timed out; no kill, restart or automatic retry\n");failed=true;finishReader();message("Plugin reader timed out. Read manager logs.");
+        }}
+    }
+    if(failed && !readerPending && child==0){polling=false;return;}
     app->post(reinterpret_cast<bmw::Runnable*>(&runner), 750);
 } catch (...) { callbackFailed(); }
 bool unavailable(void*,const bmw::Parcel&) try {return false;}catch(...){return false;}
@@ -127,7 +158,7 @@ bool init(bmw::PluginApp* self) try {
     if (!refresh()) { polling = false; failed = true; return false; }
     self->post(reinterpret_cast<bmw::Runnable*>(&runner), 750); return true;
 } catch (...) { callbackFailed(); return false; }
-void finalize(bmw::PluginApp* self) try { polling = false; app = NULL; self->onFinalize(); }
+void finalize(bmw::PluginApp* self) try { polling = false;finishReader(); app = NULL; self->onFinalize(); }
 catch (...) { callbackFailed(); }
 void error(bmw::PluginApp*, unsigned, const bmw::BasicString<char>&) try {
     polling = false; failed = true; message("PM002: HMI framework error");

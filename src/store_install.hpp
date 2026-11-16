@@ -120,6 +120,47 @@ private:
         preparedCopies(oldTx+"/new-plugin",0,5,false);preparedCopies(oldTx+"/new-helper",5,9,false);preparedCopies(oldTx+"/old-helper",5,9,true);
         return true;
     }
+    void archiveCompletedInstallation(){
+        if(fresh || !exists(state("store-install-attempt")))return;
+        std::string saved=privateText(state("store-install-attempt"),512);
+        std::istringstream in(saved);std::string magic,digest,previousOperation,extra;
+        need(bool(in>>magic>>digest>>previousOperation) && !(in>>extra) && magic=="NBTPM-STORE-INSTALL-1" &&
+             previousOperation.size()==32 && previousOperation.find_first_not_of("0123456789abcdef")==std::string::npos && previousOperation!=operation,
+             "PM029","Invalid previous installation intent");
+        if(digest==storeKitDigest)return; // Same-kit failures retain the preparation-only rules.
+        need(digest==previousStoreHashes[8],"PM029","Previous installation intent belongs to an unsupported kit");
+        need(saved=="NBTPM-STORE-INSTALL-1\n"+digest+"\n"+previousOperation+"\n","PM029","Previous installation intent format differs");
+        OperationLock previousLock(l.settingsRoot);
+        stopChecks();processCheck();checkOld();absent(history);absent(tx);
+        need(deviceFingerprint(l)==fp,"PM029","Firmware changed before completed-installation archival");
+        const char* markers[]={"boot-trial","boot-attempt","hmi-attempt"};
+        for(unsigned i=0;i<3;++i)need(privateText(state(markers[i]),4096)==oldState[i],"PM029","Previous trial changed before completed-installation archival");
+        need(privateText(l.configPath(),4096)=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM029","Device profile changed");
+        std::string previousHistory=l.settings()+"/store-install-"+digest.substr(0,16);
+        preparationDirectory(previousHistory,false);
+        const char* phases[]={"preparing","prepared","publishing","files-installed","trial-issued","load-intent"};
+        std::vector<std::string> expected;
+        std::string frame="NBTPM-STORE-INSTALL-1\n"+previousOperation+"\n"+digest+"\n";
+        for(unsigned i=0;i<6;++i){
+            expected.push_back(phases[i]);need(privateText(previousHistory+"/"+phases[i],512)==frame,"PM029","Previous installation phase differs");
+        }
+        // Upgrades preserve a complete previous trial; fresh installs have none.
+        bool priorTrial=exists(previousHistory+"/previous-boot-trial");
+        for(unsigned i=0;i<3;++i){
+            std::string name="previous-"+std::string(markers[i]);
+            if(priorTrial){privateText(previousHistory+"/"+name,4096);expected.push_back(name);}
+            else absent(previousHistory+"/"+name);
+        }
+        std::sort(expected.begin(),expected.end());
+        need(entries(previousHistory)==expected,"PM029","Previous installation history is incomplete or has unexpected records");
+        std::string destination=previousHistory+"/completed-install-attempt";absent(destination);
+        confirmApplicationVolume(l.root+"/fs/sda0",true);
+        need(privateText(state("store-install-attempt"),512)==saved,"PM029","Previous installation intent changed");
+        // Preserve the intent atomically. Native HMI attempt/trial records and
+        // backups stay intact until the ordinary new-kit publication boundary.
+        need(fileRename(state("store-install-attempt"),destination)==0,"PM029","Cannot preserve completed installation intent");sync();
+        fprintf(stderr,"NBTPM-STORE-PREVIOUS-1 archived=%s kit=%s installed_files_verified=1 application_readonly=1\n",destination.c_str(),digest.c_str());
+    }
     void archiveEarlyPreparation(){
         if(!exists(state("store-install-attempt")) && !exists(history) && !exists(state("volume-uncertain")))return;
         // Only an unchanged old installation and the sole preparing journal can
@@ -187,7 +228,7 @@ public:
             need(bool(previous>>magic>>previousFp>>issued) && !(previous>>extra) && magic=="NBTPM-BOOT-ATTEMPT-1" && previousFp==fp && issued>0 && issued<=2147483647L && issued<=(long)time(NULL),"PM029","Previous checkpoint identity differs");
             need(privateText(l.configPath(),4096)=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM029","Unexpected device profile");
         }
-        archiveEarlyPreparation();stopChecks();absent(state("store-install-attempt"));absent(history);
+        archiveCompletedInstallation();archiveEarlyPreparation();stopChecks();absent(state("store-install-attempt"));absent(history);
     }
     ~StoreInstall(){delete lock;}
     bool isCurrent() const{return current;}

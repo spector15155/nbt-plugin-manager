@@ -114,12 +114,13 @@ static void status(const std::string& selection, const std::string& detail, cons
     mkdirs(parent(statusFile())); atomicText(statusFile(), selection + "\n" + detail + "\n" + result + "\n");
 }
 static void cancelTicket() { if (exists(ram() + ".ticket")) need(unlink((ram() + ".ticket").c_str()) == 0, "PM010", "Cannot cancel confirmation"); }
-static void ui(const std::string& action, const std::string& parameter) {
+static void ui(const std::string& action, const std::string& parameter,const std::string& request) {
     if(action=="browse"){
         need(!parameter.empty() && parameter.size()<=10 && parameter.find_first_not_of("0123456789")==std::string::npos,
              "PM028","Invalid inventory session");
         int current=atoi(parameter.c_str());need(current>0 && current==getppid(),"PM028","Inventory must be requested by the calling HMI process");
-        atomicText(layout.settingsRoot.file("ui-catalog"),uicatalog::encode(uicatalog::collect(layout),(unsigned)current));return;
+        need(uicatalog::requestId(request),"PM028","Invalid inventory request");
+        atomicText(layout.settingsRoot.file("ui-catalog"),uicatalog::encode(uicatalog::collect(layout),(unsigned)current,request));return;
     }
     if (action == "init") {
         need(!parameter.empty() && parameter.size() <= 10 && parameter.find_first_not_of("0123456789") == std::string::npos,
@@ -190,7 +191,9 @@ int main(int argc, char** argv) {
             if (argc == 2) { printf("Recovery token: %s\n", recoveryTicket().c_str()); return 0; }
             need(argc == 3, "PM005", "recover [TOKEN]"); perform("recover", "-", argv[2]); return 0;
         }
-        if (command == "ui") { uiMode = true; need(argc == 3 || argc == 4, "PM005", "ui ACTION [PID]"); ui(argv[2], argc == 4 ? argv[3] : ""); return 0; }
+        if (command == "ui") { uiMode = true; need(argc>=3 && argc<=5,"PM005","ui ACTION [PID] [REQUEST]");
+            need(std::string(argv[2])!="browse" || argc==5,"PM028","Browse requires a parent and request");
+            ui(argv[2],argc>=4?argv[3]:"",argc==5?argv[4]:"");return 0; }
         throw Error("PM005", "Unknown command");
     } catch (const std::exception& e) {
         fprintf(stderr, "%s\n", e.what());

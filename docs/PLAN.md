@@ -2,7 +2,7 @@
 
 ## Android companion over Bluetooth
 
-Status: requested; feasibility reviewed from local sources, transport not implemented or tested on this HU.
+Status: design and read-only diagnostics; transport not implemented or tested on this HU. See [Bluetooth update design](BLUETOOTH_UPDATES.md) for service ownership, enrollment, agent lifecycle, update states and recovery boundaries. The next blocking test is exclusive service-to-descriptor ownership, not a blind scan of btspp nodes.
 
 - Android owns the catalog, internet downloads, package selection, install/update/remove controls, progress and logs. The catalog is the app's main screen. Installing or updating the store is a Settings action and uses the same enrolled Bluetooth transfer as an app package. ENET is only the first-time setup that enrolls the phone and publishes the Bluetooth agent. See [Android catalog](#android-catalog).
 - HU owns package validation, compatibility, inventory and serialized transactions. Android and HMI use the same backend and confirmed state. The phone downloads release assets on its own internet connection; HU internet is not required. A store kit or app package reaches the HU only after the phone has verified it, and only over the enrolled Bluetooth store service.

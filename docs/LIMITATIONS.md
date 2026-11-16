@@ -42,3 +42,5 @@ Generated with `python tools/limitations.py`. Edit the JSON source, then regener
 | PM030 | Live store unload is an unqualified one-time experiment | partial |
 | PM031 | QNX RAM inputs use verified bytes rather than disk link-count semantics | partial |
 | PM032 | Only verified preparation failures before unload can be archived | partial |
+| PM033 | Completed install intents are archived only for the pinned baseline | partial |
+| PM034 | Inventory child launch and asynchronous result collection need target verification | partial |

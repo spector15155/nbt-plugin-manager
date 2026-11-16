@@ -63,19 +63,21 @@ inline Catalog collect(const Layout& layout) {
     }
     return out;
 }
-inline std::string encode(const Catalog& catalog,unsigned session) {
-    need(session>0 && catalog.rows.size()<=MaxRows,"PM028","Invalid UI snapshot");
-    std::ostringstream out;out<<"NBTPM-UI-CATALOG-1\n"<<session<<" "<<catalog.rows.size()<<" "<<catalog.omitted<<"\n";
+inline bool requestId(const std::string& id){return id.size()==32 && id.find_first_not_of("0123456789abcdef")==std::string::npos;}
+inline std::string encode(const Catalog& catalog,unsigned session,const std::string& request) {
+    need(session>0 && requestId(request) && catalog.rows.size()<=MaxRows,"PM028","Invalid UI snapshot");
+    std::ostringstream out;out<<"NBTPM-UI-CATALOG-2\n"<<session<<" "<<request<<" "<<catalog.rows.size()<<" "<<catalog.omitted<<"\n";
     for(size_t i=0;i<catalog.rows.size();++i){const Row& r=catalog.rows[i];
         need(visible(r) && token(r.version) && r.enabled<3 && r.autostart<3,"PM028","Invalid or protected UI row");
         out<<r.source<<" "<<r.id<<" "<<r.enabled<<" "<<r.autostart<<" "<<r.kind<<" "<<r.version<<"\n";
     }
     out<<"END-NBTPM-UI-CATALOG\n";need(out.str().size()<=MaxFrame,"PM028","UI snapshot too large");return out.str();
 }
-inline Catalog decode(const std::string& raw,unsigned session) {
+inline Catalog decode(const std::string& raw,unsigned session,const std::string& request) {
     need(raw.size()<=MaxFrame,"PM028","UI snapshot too large");
-    std::istringstream in(raw);std::string magic,extra;unsigned actual=0,count=0;Catalog out;
-    need(bool(in>>magic>>actual>>count>>out.omitted) && magic=="NBTPM-UI-CATALOG-1" && actual==session && session>0 && count<=MaxRows && out.omitted<=4096,
+    std::istringstream in(raw);std::string magic,extra,actualRequest;unsigned actual=0,count=0;Catalog out;
+    need(bool(in>>magic>>actual>>actualRequest>>count>>out.omitted) && magic=="NBTPM-UI-CATALOG-2" && actual==session && session>0 &&
+         requestId(request) && actualRequest==request && count<=MaxRows && out.omitted<=4096,
          "PM028","Invalid or stale UI snapshot");
     std::vector<std::string> keys;
     for(unsigned i=0;i<count;++i){Row r;

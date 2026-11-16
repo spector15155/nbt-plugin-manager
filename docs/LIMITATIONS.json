@@ -213,7 +213,7 @@
     "status": "planned",
     "enforcement": "No Bluetooth manager service, package transport or remote mutation endpoint is currently shipped. ENET remains the implemented connection path. The proposed companion uses a dedicated SPP service with authenticated enrollment and bounded manager operations; it must not expose shell commands or arbitrary paths. Native HMI and Android must share confirmed backend state and all existing package, transaction and autostart gates.",
     "exit_criteria": "Verify a dedicated RFCOMM/SPP connection and exclusive link ownership on the supplied HU without consuming other btspp links. Confirm coexistence with NBT-AAD, media and calls. Qualify explicit service lifecycle, enrollment, bounded/resumable staging, complete package verification and interruption handling before enabling installations. Qualify autonomous agent startup separately from the HMI screen.",
-    "validation": "milestone-7/include/bluetooth_manager.hpp and src/bluetooth_manager.cpp demonstrate SppUuidRegister through BSS_GAP.SGBluetoothGap; src/main.cpp scans shared btspp nodes, so a separate UUID alone does not qualify coexistence. Android official RFCOMM connection/permission APIs reviewed. No new Bluetooth service or diagnostic was executed on the HU. See docs/PLAN.md."
+    "validation": "milestone-7/include/bluetooth_manager.hpp and src/bluetooth_manager.cpp demonstrate SppUuidRegister through BSS_GAP.SGBluetoothGap; src/main.cpp scans shared btspp nodes, so a separate UUID alone does not qualify coexistence. Android official RFCOMM connection/permission APIs reviewed. No new Bluetooth service or diagnostic was executed on the HU. See docs/PLAN.md. docs/BLUETOOTH_UPDATES.md specifies enrollment, independent lifecycle, transfer/commit states and the unresolved shared-node ownership problem. APK 0.14.44 collects only node metadata; no Bluetooth streams are opened."
   },
   {
     "id": "PM028",
@@ -254,5 +254,21 @@
     "enforcement": "APK 0.14.40 retains fixed QNX -uw/-ur application-volume updates and statvfs checks. Under the shared lock, archival requires unchanged old kit/firmware/trial/profile, inactive HMI and exactly matching intent/preparing/uncertainty records with no later phase. Staging must either be absent or contain exactly nine pinned new files and four pinned backup helpers, with trusted modes, owners and single-link metadata. Only a complete verified preparation permits restoring application RO mode; verification is mandatory. Old staging and all prior records are preserved. No trial/native-attempt reset or prepared/published replay. Partial, changed, advanced or interrupted archival state remains blocked.",
     "exit_criteria": "Verify actual retained contents, native RO remount, archival and fresh transaction on this HU. Log 225130 confirms old staging exists and the 0.14.39 attempt stopped without DSI requests. Power-loss recovery remains unqualified.",
     "validation": "tests/test_store_install.py covers absent/complete staging, preserved bytes, strict metadata/hash/phase eligibility, RO-query failure and archival failures. Android controller/log tests and QNX/APK builds. See docs/UI_UPGRADE.md."
+  },
+  {
+    "id": "PM033",
+    "title": "Completed install intents are archived only for the pinned baseline",
+    "status": "partial",
+    "enforcement": "APK 0.14.43 distinguishes a completed baseline installation from same-kit preparation failures. Under the shared lock it requires exact baseline files/intent, matching six history phases, complete optional previous-trial records, unchanged firmware/profile/consumed native trial, inactive HMI, no stop state and verified application RO mode. The old intent moves into its own history as completed-install-attempt; trial/attempt records and backups remain. Different unknown, incomplete, unsafe or ambiguous histories are refused; same-version startup replay is not enabled.",
+    "exit_criteria": "Verify the 77f984ac baseline to 89784b20 resource-kit update on the supplied HU and check the actual installed-plugin UI. A successful file transaction or load acknowledgement does not establish UI health or recovery.",
+    "validation": "tests/test_store_install.py covers completed journals, cancellation, retained state, missing/changed/extra phases, unsafe metadata and injected RO/rename failures. QNX/APK builds; session 082124 establishes the prior complete transaction and current preflight refusal."
+  },
+  {
+    "id": "PM034",
+    "title": "Inventory child launch and asynchronous result collection need target verification",
+    "status": "partial",
+    "enforcement": "Store 0.1.4 uses QNX spawn with three explicit streams, reset signals and a fixed loader environment. Parent-side launch errors enter the private bounded log. UI catalog schema 2 validates PID plus per-request token; ECHILD cannot force acceptance of stale data. A 20-second wait ends with an error and no kill/restart/retry. Core and HMI are a pinned pair.",
+    "exit_criteria": "Collect the actual spawn return code and a fresh accepted catalog on this HU. Verify list rendering, focus and later use. Existing logs omit the original error code; the cause is not established. Bluetooth remains separate and disabled.",
+    "validation": "tests/test_reader_spawn.py captures QNX launch configuration/error handling; tests/test_ui_hmi.py covers ECHILD, stale requests and timeout; tests/test_ui_catalog.py covers parent/request binding. Native and APK builds. Session 101913 confirms previous kit installed and empty manager log."
   }
 ]
