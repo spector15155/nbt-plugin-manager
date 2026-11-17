@@ -4,6 +4,7 @@
 #include "../hmi/start_guard.hpp"
 #include "operation_lock.hpp"
 #include "store_baseline.hpp"
+#include "store_unload_history.hpp"
 #include "volume.hpp"
 #include "ram_payload.hpp"
 #ifdef __QNX__
@@ -43,7 +44,7 @@ private:
         const char* stops[]={"hmi-disabled","volume-uncertain","hmi-arm"};
         for(unsigned i=0;i<3;++i)if(!earlyPreparation || i!=1)absent(state(stops[i]));
         absent(l.state+"/pending");absent(l.state+"-plugin.lock");
-        absent(state("registered-start.next-checkpoint"));absent(state("store-unload-attempt"));
+        absent(state("registered-start.next-checkpoint"));historicalUnload(l,fp,started);
         absent(parent(l.settings())+"/nbtpm-bootstrap.lock");
         std::vector<std::string> mounts=entries(l.root+"/mnt");
         for(size_t i=0;i<mounts.size();++i)if(mounts[i].substr(0,5)=="umass")absent(l.root+"/mnt/"+mounts[i]+"/NBT_SAFE_MODE");
@@ -52,7 +53,7 @@ private:
         for(unsigned i=0;i<9;++i){if(!exists(installed(i)))return false;trusted(installed(i),2*1024*1024);if(sha(installed(i))!=storeHashes[i])return false;}return true;
     }
     void checkOld() const {
-        for(unsigned i=0;i<9;++i){trusted(installed(i),2*1024*1024);need(sha(installed(i))==previousStoreHashes[i],"PM029","Only the reviewed 0.1.3 baseline can be upgraded");}
+        for(unsigned i=0;i<9;++i){trusted(installed(i),2*1024*1024);need(sha(installed(i))==previousStoreHashes[i],"PM029","Only the exact reviewed baseline can be upgraded");}
     }
     void processCheck(){
         uint64_t dev=0,ino=0;struct stat s;
@@ -215,7 +216,7 @@ public:
             need(exists(history+"/load-intent"),"PM029","Files match but the installation journal is incomplete; no retry");
             current=true;return;
         }
-        staged();stopChecks(true);processCheck();absent(tx);
+        staged();processCheck();stopChecks(true);absent(tx);
         fresh=!exists(plugin) && !exists(l.state);
         if(!fresh)checkOld();
         need(exists(l.plugins+"/NbtAad/NbtAad.manifest"),"PM029","Reviewed NbtAad layout required");
@@ -284,5 +285,31 @@ public:
         journal("load-intent");lock->releaseChecked();handed=true;
     }
 };
+// Called before uploading the kit. Reads only: no locks, remounts, journal writes,
+// DSI objects, registration, unload or load requests. Transaction checks repeat later.
+inline const char* reviewStore(const Layout& l,unsigned pid,StoreInstall::Inactive inactive,uint64_t& started,bool& historical){
+    std::string fp=deviceFingerprint(l);
+#ifndef NBTPM_HOST
+    need(fp=="fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df82408f2"&&npmApprovedHmiProfile(fp),"PM029","This HU firmware has not been reviewed");
+#endif
+    const char* hard[]={"volume-uncertain","hmi-disabled","registered-start.next-checkpoint"};
+    for(unsigned i=0;i<3;++i){std::string p=l.settingsRoot.file(hard[i]);path(p);need(!exists(p),"PM029","Unresolved installation state: "+p);}
+    path(l.state+"/pending");need(!exists(l.state+"/pending"),"PM029","Pending transaction requires review");
+    std::string plugin=l.plugins+"/NpmManager";path(plugin);path(l.state);
+    bool fresh=!exists(plugin)&&!exists(l.state);
+    if(!fresh){
+        std::string kit=verifiedStoreKit(l);
+        if(kit==storeKitDigest){std::string history=l.settingsRoot.file("store-install-"+std::string(storeKitDigest).substr(0,16)+"/load-intent");path(history);need(exists(history),"PM029","Current kit has incomplete installation history");return "already_installed";}
+    }
+    uint64_t dev=0,ino=0;if(exists(plugin+"/libNpmManager.so")){struct stat s=regular(plugin+"/libNpmManager.so");dev=s.st_dev;ino=s.st_ino;}
+    started=inactive(pid,0,dev,ino);need(started!=0,"PM029","HMI identity is unavailable");
+    historical=historicalUnload(l,fp,started);
+    const char* other[]={"hmi-arm"};
+    for(unsigned i=0;i<1;++i){std::string p=l.settingsRoot.file(other[i]);path(p);need(!exists(p),"PM029","Unresolved installation state: "+p);}
+    path(l.state+"-plugin.lock");need(!exists(l.state+"-plugin.lock"),"PM029","Plugin installation lock requires review");
+    std::string bootstrap=parent(l.settings())+"/nbtpm-bootstrap.lock";path(bootstrap);need(!exists(bootstrap),"PM029","Bootstrap lock requires review");
+    std::vector<std::string> mounts=entries(l.root+"/mnt");for(size_t i=0;i<mounts.size();++i)if(mounts[i].substr(0,5)=="umass"){std::string safe=l.root+"/mnt/"+mounts[i]+"/NBT_SAFE_MODE";path(safe);need(!exists(safe),"PM029","USB safe mode blocks installation");}
+    return "ready";
+}
 }
 #endif

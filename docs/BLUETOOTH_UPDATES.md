@@ -1,52 +1,51 @@
-# Store updates over Bluetooth
+# Bluetooth companion
 
-Status: design and read-only diagnostics. No store Bluetooth receiver, enrollment or wireless installer is shipped. ENET remains the working update path.
+APK 0.14.46 adds an experimental RAM-only HU agent and a phone catalog. QNX compilation and native/Java TLS tests pass. Bluetooth registration, link ownership, throughput and updates have not been tested on this HU.
 
-## Proposed connection
+## Start a debug session
 
-Use a dedicated Bluetooth Classic RFCOMM service, with its own 128-bit UUID and service name. Android downloads and verifies a kit, then transfers it to a separate HU agent. The agent owns inventory, staging, compatibility checks and the existing transaction. HMI is a client of that backend; the agent must keep working when the store screen is closed or HMI restarts.
+1. Exit Android Auto, then use **Force Stop** in its iDrive menu. Disconnecting Wi-Fi alone does not stop its daemon. Keep the vehicle parked with stable power.
+2. In phone Settings, open ENET setup and connect SSH as before.
+3. Press **Start temporary Bluetooth agent**. The app transfers its pinned agent and the phone's public certificate to HU RAM, verifies the bytes and starts one 20-minute lease.
+4. Return to the catalog, select the paired HU and connect Bluetooth. The first connection must begin within two minutes of service registration.
+5. Refresh HU inventory. Export the session log after testing.
 
-Android provides secure `createRfcommSocketToServiceRecord(UUID)` with SDP lookup. Android 12+ requires the Bluetooth connect permission. Pairing is transport access, not permission to install. Enroll the intended phone over the existing authenticated ENET connection and pin the HU identity. Use a reviewed authenticated transport with per-phone credentials; a candidate is mutually authenticated TLS over RFCOMM streams (Android SSLEngine and an independently qualified QNX TLS implementation). Cipher/library compatibility, key storage and revocation need tests before any install endpoint is exposed. Do not invent a custom cipher or fall back to plaintext or pairing-only authorization.
+There is no boot hook or autostart. A HU restart loses the agent; ENET is needed to start another session. The phone's private key stays in AndroidKeyStore. A fresh HU key is created in memory for each lease; its public certificate is pinned over authenticated ENET SSH. No private key is written to HU storage.
 
-Primary Android references: [connection API](https://developer.android.com/develop/connectivity/bluetooth/connect-bluetooth-devices), [BluetoothDevice](https://developer.android.com/reference/android/bluetooth/BluetoothDevice).
+## Standalone transport restriction
 
-## What local sources establish
+The fixed service is `NbtStoreDebug`, UUID `f861b20a-c7b1-4cf3-8908-59b049a1b8d0`. It uses `BSS_GAP.SGBluetoothGap` 35.0.
 
-- `milestone-7/include/bluetooth_manager.hpp` identifies `BSS_GAP.SGBluetoothGap` version 35.0, SppUuidRegister request 0x2e and response 0x80000043. `src/bluetooth_manager.cpp` encodes the service name, two UUID strings and service type. These primitives exist; a second independent service has not been tested.
-- `milestone-7/src/main.cpp` scans shared `/dev/btsppN` links and reads their initial traffic to classify Android Auto and BMW Apps. Link numbers depend on connection order. Publishing another UUID alone cannot prevent that reader from consuming a store connection.
-- Incoming ServiceRequest callbacks in the current code identify an address/service but do not establish an exclusive mapping to a device node. No verified store-specific node, descriptor handoff or non-consuming ownership query has been found in these sources.
-- The supplied firmware review contains HMI and framework binaries, not a complete Connectivity implementation. It cannot establish the missing ownership API or autonomous agent startup route.
+NBT-AAD scans shared `/dev/btsppN` streams. Another UUID alone cannot isolate this agent. This debug build therefore requires NBT-AAD to be absent and every local btspp0..7 node to be absent before registration. It opens only one newly created character device after the exact service request/completion and phone address correlate. An ambiguous or competing link stops the agent. It never peeks at an unknown stream.
 
-Do not start a store agent that scans, opens, peeks or drains unknown btspp nodes. First prove the service-to-descriptor mapping. If the stock API cannot provide isolated ownership, the alternative is a deliberate shared-link broker with explicit routing for NBT-AAD and the store. That requires a separate change to NBT-AAD and coexistence tests; this project does not silently install such a patch.
+This is controlled debug correlation, not proof of exclusive ownership. Calls, media, BMW Apps and other stock readers may still compete. Production coexistence needs a verified descriptor handoff or a reviewed shared-link broker. Deregistration is attempted only for this service after confirmed registration; its target behavior remains unverified.
 
-## Initial setup
+After an authenticated disconnect, reconnect is allowed only when all nodes disappear and the original phone requests the service again within 30 seconds. There are at most eight connections per lease. Reconnect never replays a commit.
 
-1. ENET installs a pinned agent and enrolls one phone, with credentials stored privately on both devices. Show the enrolled HU fingerprint in the phone app.
-2. Start the agent explicitly outside HMI. First enable only authenticated status/inventory; verify that unrelated Bluetooth links are untouched.
-3. Qualify a supervised agent lifecycle that survives HMI restart. Persistent HU-boot startup needs its own reviewed hook; none is enabled by this design or the current installer. Without it, a full HU power cycle loses the manually started service and ENET is still needed to start it again.
-4. Test a bounded file transfer with installation disabled, then a pinned store update on the reviewed firmware.
+## Authentication and bounds
 
-## Update flow in Android
+- Secure Android RFCOMM plus mutual TLS 1.2. The HU uses a separately built, hash-pinned Mbed TLS 3.6.7; it does not use the SDK's old OpenSSL for TLS. No plaintext or pairing-only fallback.
+- Exact enrolled client certificate and HU certificate pins. Deadlines use a monotonic clock; phone cancellation closes the raw Bluetooth socket.
+- Frames: 64 KiB; chunks: 32 KiB; archive: 32 MiB; expanded ZIP: 128 MiB. Flat ZIPs only, no links, scripts, extra members or caller paths.
+- One agent per HU uses `bt-agent.lock` on the checked settings filesystem. Installation uses the separate existing operation lock.
+- Private inboxes retain evidence. At most eight offers per session, 32 retained inboxes and 128 MiB of reserved archive data. Free space is checked before accepting another offer. There is no automatic deletion.
 
-Settings > Update store selects the bundled kit or ZIP. The app shows the enrolled HU, installed kit digest, offered digest and a confirmed live status. Downloading uses the phone's internet; HU internet is unnecessary.
+## Store update
 
-1. Offer the exact kit manifest, total byte count and operation ID. The HU checks its firmware, supported adapter, quota/free space and that the phone is authorized.
-2. Transfer into a private inbox on the writable settings volume. Bound frame length, package size, file count and outstanding data. Offsets and chunk hashes identify already accepted data. A disconnect may resume transfer, never replay installation.
-3. Verify the entire kit and all files on HU. Arbitrary scripts, executable commands, caller-supplied paths, factory plugins and unknown packages are refused. SHA-256 establishes byte identity; publisher authorization is a separate signature/pinned-catalog policy.
-4. Query whether the store library is mapped. Closing its screen does not unload it. If mapped, retain the verified download and ask for a normal HMI restart. The independent agent must survive that restart. With autostart off, verify the new HMI identity and complete absence of the store mapping before mutation.
-5. Acquire the existing operation lock and run the same pinned backup/publication/RO/trial rules as ENET. Bluetooth cannot reset attempts or bypass stop markers. Installation decisions and journals belong on HU, not the phone.
-6. Return the durable operation result. After a disconnect, query that operation ID. Unknown completion is not permission to send commit again. A load acknowledgement is not proof that the new UI initialized; confirm a fresh UI-ready/inventory heartbeat separately.
+Settings accepts the bundled manager kit or a local ZIP. The app sends the original archive, checks the complete transfer on HU, then asks for one explicit commit. Only the exact nine-file kit compiled into the agent is installable. Selecting another valid ZIP does not qualify that build.
 
-Suggested application operations: STATUS, INVENTORY, OFFER_STORE, WRITE_CHUNK, VERIFY_TRANSFER, COMMIT_STORE and GET_OPERATION. These are protocol requirements, not currently implemented commands. Each needs a versioned bounded schema, request ID and explicit error states. Credentials/private keys and raw package payloads must not enter session logs.
+The agent runs outside HMI and invokes the same embedded, pinned installer as ENET. Firmware, installed baseline, inactive store mapping, stop markers, backup, read-only remount and trial rules remain enforced. Closing the store screen does not unload its library. If it was opened, restart HMI normally and leave the store unopened before updating.
 
-## Recovery boundary
+Both phone and HU save operation intent before commit. A lost response means query the same operation, never resend installation automatically. An expired lease or HU restart may require ENET diagnostics to resolve the result. A load acknowledgement is not proof of a healthy UI.
 
-The updater must run outside the library it replaces. Preserve the previous kit and all phase records. Disconnection before commit leaves an incomplete/verified inbox, not a partially installed application. A failure during publication retains the existing stop state; do not automatically reinstall or restore from an unverified state.
+## App catalog
 
-Automatic crash rollback is a separate feature. It needs an independent supervisor that can distinguish HMI death from a timeout, prove that no process maps the new library, restore one exact verified backup and intervene before the next HMI plugin load. No such pre-HMI hook is qualified here. Bluetooth makes delivery convenient; it does not supply that recovery mechanism.
+The phone reads stable releases from [spector15155/nbt-store-plugins](https://github.com/spector15155/nbt-store-plugins), downloads on its own Internet connection and verifies the GitHub asset size/SHA-256 and package contents. It does not rebuild an archive. HU Internet is unnecessary. No published releases means an empty catalog.
 
-## Next evidence and tests
+App installation, update, removal and editable autostart remain unavailable. The existing device profile still denies unsigned local packages. The native catalog validator recognizes the reviewed `aa` and `aa-tile` shapes, but does not install them: firmware binding, existing-plugin adoption, manifest normalization to `autoStart=no` and program lifecycle need supported transaction adapters. A paired or enrolled phone does not bypass these restrictions.
 
-APK 0.14.44 extends Read manager logs with bounded manager/helper/interpreter metadata, the request-bound UI snapshot, and metadata for local and hu-jacinto btspp0..7. It does not open/read a Bluetooth stream, register a UUID, pair a phone or change a service. Node presence is not ownership or an idle link.
+## Next target test
 
-Next obtain a read-only Connectivity service/ownership API review, then qualify isolated status exchange. Test Android Auto startup/reconnect, calls, media, two phones, arbitrary connection order, sleep/wake and agent termination. Before enabling updates, test authorization failures, corrupt/oversized input, low space, Bluetooth loss at every phase, duplicate commit, HMI restart and power loss. Existing native/UI tests do not qualify any Bluetooth transport.
+First test registration, authenticated status/inventory and stopping the agent. Save the phone session log on success or failure. Confirm Android Auto is stopped and verify that unrelated Bluetooth functions are unaffected. Only then qualify transfer and the pinned store transaction on hardware. Automatic rollback and power-loss recovery remain unqualified; this agent does not supply them.
+
+The 0.14.45 target failure occurred before service registration: `BT006: Unrecognized process record` on the QNX `pid name` header. 0.14.46 accepts only that exact optional first header and still rejects other malformed rows. One retained agent executable blocks another bootstrap upload until a normal HU restart, bounding repeated failed-start RAM use.

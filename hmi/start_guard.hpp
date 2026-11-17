@@ -4,8 +4,9 @@
 #include "../src/engine.hpp"
 #include "approved_profiles.hpp"
 namespace npmguard {
-// No BMW methods are called by this gate. A successful attempt stays latched permanently,
-// including after a clean shutdown: this is a one-shot lab trial, not an automatic retry.
+// No BMW methods are called by this gate. A successful attempt stays latched.
+// Only the explicit fixed StoreSessionStart path may archive its evidence after
+// proving a later inactive HMI instance. No boot-time or same-session retry.
 inline bool ready(const npm::Layout& l, bool reviewedProfile, long now, std::string* checkedFingerprint = 0) {
     if (!reviewedProfile) return false;
     std::string base = l.settings() + "/";

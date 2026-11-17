@@ -53,36 +53,45 @@ void callbackFailed() throw() {
 void noop(void*) {}
 void message(const char* s) { if (app) app->updateModel(11, s); }
 void property(unsigned component,unsigned id,bool value){bmw::Parcel p(value);app->setProperty(component,id,p);}
-void render(const npm::uicatalog::Catalog& value) {
-    // Inventory is descriptive. This UI build never issues settings mutations.
-    npm::need(value.rows.size()<=npm::uicatalog::MaxRows,"PM028","Too many UI rows");
-    for(size_t i=0;i<value.rows.size();++i)npm::need(npm::uicatalog::visible(value.rows[i]),"PM028","Protected plugin cannot have a settings page");
-    for(unsigned i=0;i<npm::uicatalog::MaxRows;++i){
-        bool visible=i<value.rows.size();unsigned detail=4000+i*4;
-        if(visible){
-            const npm::uicatalog::Row& row=value.rows[i];
-            std::string name=npm::uicatalog::name(row);if(row.source>=2)name+=" (user)";
-            app->updateModel(200+i,name.c_str());
-            app->updateModel(300+i,bmw::ImageID(npm::uicatalog::icon(row)));
-            app->updateModel(500+i,("Version: "+row.version).c_str());
-            const char* kind=row.kind==3?"Managed plugin":"Not managed";
-            app->updateModel(800+i,kind);
-            app->updateModel(600+i,row.enabled==1);app->updateModel(700+i,row.autostart==1);
-            property(detail+1,3,row.enabled!=2);property(detail+2,3,row.autostart!=2);
-            std::string note=npm::uicatalog::note(row);size_t split=note.size()>43?note.rfind(' ',43):std::string::npos;
-            app->updateModel(900+i,(split==std::string::npos?note:note.substr(0,split)).c_str());
-            app->updateModel(1100+i,(split==std::string::npos?std::string():note.substr(split+1)).c_str());
-            property(detail+1,1,false);property(detail+2,1,false);
-        }
-        property(400+i,3,visible);property(400+i,1,visible);
+enum { PageRows=8 };
+unsigned page=0,rowSlots[PageRows];
+bool catalogReady=false,readerAttempted=false;
+void renderPage(){
+    for(unsigned i=0;i<PageRows;++i){
+        unsigned at=page*PageRows+i;bool visible=at<catalog.rows.size();
+        if(visible){const npm::uicatalog::Row& row=catalog.rows[at];std::string name=npm::uicatalog::name(row);if(row.source>=2)name+=" (user)";
+            app->updateModel(20+i,name.c_str());app->updateModel(30+i,bmw::ImageID(npm::uicatalog::icon(row)));}
+        property(60+i,3,visible);property(60+i,1,visible);
     }
-    catalog=value;std::ostringstream title;title<<value.rows.size()<<" installed plugins";
-    if(value.omitted)title<<" | "<<value.omitted<<" entries not shown";
-    if(value.rows.empty())title.str("No readable installed plugins");
+    bool previous=page>0,next=(page+1)*PageRows<catalog.rows.size();
+    property(68,3,previous);property(68,1,previous);property(69,3,next);property(69,1,next);
+    std::ostringstream title;title<<catalog.rows.size()<<" installed plugins";
+    if(catalog.rows.size()>PageRows)title<<" | page "<<page+1;
+    if(catalog.omitted)title<<" | "<<catalog.omitted<<" not shown";
+    if(catalog.rows.empty())title.str("No readable installed plugins");
     message(title.str().c_str());
 }
+void render(const npm::uicatalog::Catalog& value){
+    npm::need(value.rows.size()<=npm::uicatalog::MaxRows,"PM028","Too many UI rows");
+    for(size_t i=0;i<value.rows.size();++i)npm::need(npm::uicatalog::visible(value.rows[i]),"PM028","Protected plugin cannot have a settings page");
+    catalog=value;page=0;catalogReady=true;renderPage();
+}
+bool openRow(void* slot,const bmw::Parcel&) try {
+    if(!app || !catalogReady || failed || !slot)return false;
+    unsigned index=page*PageRows+*static_cast<unsigned*>(slot);if(index>=catalog.rows.size())return false;
+    const npm::uicatalog::Row& row=catalog.rows[index];app->updateModel(40,npm::uicatalog::name(row));
+    app->updateModel(41,("Version: "+row.version).c_str());app->updateModel(42,row.kind==3?"Managed plugin":"Not managed");
+    app->updateModel(43,row.enabled==1);app->updateModel(44,row.autostart==1);
+    property(72,3,row.enabled!=2);property(73,3,row.autostart!=2);property(72,1,false);property(73,1,false);
+    std::string note=npm::uicatalog::note(row);size_t split=note.size()>43?note.rfind(' ',43):std::string::npos;
+    app->updateModel(45,(split==std::string::npos?note:note.substr(0,split)).c_str());
+    app->updateModel(46,(split==std::string::npos?std::string():note.substr(split+1)).c_str());app->triggerEvent(50);return true;
+}catch(...){callbackFailed();return false;}
+bool previousPage(void*,const bmw::Parcel&) try {if(!app || !catalogReady || !page)return false;--page;renderPage();return true;}catch(...){callbackFailed();return false;}
+bool nextPage(void*,const bmw::Parcel&) try {if(!app || !catalogReady || (page+1)*PageRows>=catalog.rows.size())return false;++page;renderPage();return true;}catch(...){callbackFailed();return false;}
 bool refresh() {
-    if(child>0 || readerPending || failed)return false;
+    if(child>0 || readerPending || failed || readerAttempted)return false;
+    readerAttempted=true;
     std::string log = settings.file("manager.log");
     npm::path(log);
     int flags=O_WRONLY|O_CREAT|O_APPEND|O_NONBLOCK;
@@ -137,7 +146,7 @@ void poll(void*) try {
             readerTrace("reader timed out; no kill, restart or automatic retry\n");failed=true;finishReader();message("Plugin reader timed out. Read manager logs.");
         }}
     }
-    if(failed && !readerPending && child==0){polling=false;return;}
+    if(!readerPending){polling=false;return;} // One snapshot; never poll an idle or timed-out reader forever.
     app->post(reinterpret_cast<bmw::Runnable*>(&runner), 750);
 } catch (...) { callbackFailed(); }
 bool unavailable(void*,const bmw::Parcel&) try {return false;}catch(...){return false;}
@@ -149,12 +158,15 @@ bool init(bmw::PluginApp* self) try {
     void** base = reinterpret_cast<void**>(dlsym(RTLD_DEFAULT, "_ZTVN3bmw8RunnableE"));
     if (!base) { failed = true; message("PM002: unsupported Runnable ABI; actions disabled"); return false; }
     bmw::ActionDelegate action;action.object=self;action.stub=&unavailable;
-    for(unsigned i=0;i<npm::uicatalog::MaxRows*2;++i)self->addHandler(2000+i,action);
+    self->addHandler(130,action);self->addHandler(131,action);
+    for(unsigned i=0;i<PageRows;++i){rowSlots[i]=i;bmw::ActionDelegate row;row.object=&rowSlots[i];row.stub=&openRow;self->addHandler(100+i,row);}
+    bmw::ActionDelegate prev;prev.object=self;prev.stub=&previousPage;self->addHandler(120,prev);
+    bmw::ActionDelegate next;next.object=self;next.stub=&nextPage;self->addHandler(121,next);
     bmw::ActionDelegate focus;focus.object=self;focus.stub=&focused;self->addHandler(10,1,focus);
     memcpy(runnerVtable, base, sizeof(runnerVtable)); runnerVtable[2] = (void*)&noop;
     runnerVtable[3] = (void*)&noop; runnerVtable[4] = (void*)&poll; runner.vptr = runnerVtable + 2;
     polling = true;
-    render(npm::uicatalog::Catalog());
+    message("Reading installed plugins...");
     if (!refresh()) { polling = false; failed = true; return false; }
     self->post(reinterpret_cast<bmw::Runnable*>(&runner), 750); return true;
 } catch (...) { callbackFailed(); return false; }
@@ -170,7 +182,7 @@ bmw::PluginApp* create(bmw::IDispatcher& d, const char* name, const bmw::Bundle&
     // Must precede the BMW constructor and every vtable read/write.
     if (!npmguard::allowed()) return NULL;
     const char* required[] = { "_ZTVN3bmw8RunnableE", "_ZN3bmw9PluginApp11updateModelEjPKc",
-        "_ZN3bmw9PluginApp6onInitEv", "_ZN3bmw9PluginApp10onFinalizeEv",
+        "_ZN3bmw9PluginApp6onInitEv", "_ZN3bmw9PluginApp12triggerEventEj", "_ZN3bmw9PluginApp10onFinalizeEv",
         "_ZN3bmw9PluginApp11updateModelEjb", "_ZN3bmw9PluginApp11updateModelEjRKNS_7ImageIDE",
         "_ZN3bmw9PluginApp11setPropertyEjjRKNS_6ParcelE", "_ZN3bmw7ImageIDC1Ej",
         "_ZN3bmw6ParcelC1Eb", "_ZN3bmw6ParcelD1Ev", "_ZNK3bmw6Parcel8readBoolERb",

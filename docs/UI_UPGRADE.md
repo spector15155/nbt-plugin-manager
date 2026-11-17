@@ -1,6 +1,6 @@
 # Store installation and updates
 
-APK 0.14.44 has one **Install / update store** action. Store 0.1.4 fixes the inventory-helper launch path and result collection. ZIP selection remains optional. The app performs the checks itself; no separate upgrade-inspection or permission buttons are required.
+APK 0.14.46 keeps **Install / update store** and adds **Start installed store once** for a later inactive HMI session. Store 0.1.5 reduces the resource budget and stops idle inventory polling. Turn CarPlay and Android Auto off before either action. The app records system/HMI memory snapshots. ZIP selection remains optional. The app performs the checks itself; no separate upgrade-inspection or permission buttons are required.
 
 ## Supported state
 
@@ -86,3 +86,17 @@ The QNX path now uses native spawn with stdin mapped to /dev/null, stdout/stderr
 UI catalog schema 2 binds each response to both HMI PID and a new per-request token. The UI polls that validated response independently of waitpid, because a process-wide HMI reaper may produce ECHILD. An old response cannot satisfy a new request. Waiting ends after 20 seconds with an explicit error; no child kill, restart or automatic retry is issued. Child reaping is best effort, and inactive checks remain mandatory for updates. Core and HMI are rebuilt and distributed as a paired kit; a new library must not be mixed with an old helper.
 
 The pinned baseline is now the exact installed 89784b20 resource kit; the new store has a different digest and version 0.1.4-dev. The successful old installation intent is preserved through the completed-history path. Startup guards, optional unload limits and package restrictions remain. The actual cause of the former spawn refusal and operation of the replacement reader still need a target log.
+
+## Explicit start after HMI restart
+
+The exact current kit can be started without installing files again. The native adapter proves a later HMI start_time than the previous permission, expiry of that permission, complete absence of the store mapping, matching files/firmware/profile and no stop state. It reserves one journal for that HMI instance before a correlated unload. Only then may it archive the old checkpoint/attempt/arm as retained evidence and issue one new permission. No application remount, autostart or automatic retry occurs. A refused, interrupted or unknown attempt cannot be repeated in that HMI instance. This path does not start the old 0.1.4 kit or establish UI health.
+
+## Retained unload history: APK 0.14.50
+
+The `store-unload-attempt` rejection in the November 17 log is now collected with its acknowledgement/result and metadata. `review-store` runs before payload transfer and returns a bounded correlated read-only frame. It does not open DSI, send runtime requests, acquire operation locks, remount volumes or write persistent files. Installation still repeats authoritative checks under its existing transaction rules.
+
+An unload attempt can be historical only if its private root-owned single-link journal exactly identifies the reviewed firmware and old/current pinned store library, and the current positively unmapped HMI has a strictly later start identity. Optional acknowledgement/result records must be canonical and bounded; orphan records, malformed metadata, unknown identities, same/newer recorded HMI and active mappings are refused. The original attempt/ack/result are never removed, archived or rewritten. The unload experiment remains single-use.
+
+This qualification is applied both to installation and the separate current-kit session start. It does not approve old-kit startup, certify recovery or permit a runtime unload retry. A backwards/unavailable process clock fails closed. Physical validation remains pending.
+
+Phone reconciliation distinguishes the exact predecessor from current, mixed and unreadable files with a separate 2 MiB per-file read limit. A matching predecessor alone is insufficient: prior profile/trial/unload identity and absent transaction/current-kit history for the exact phone receipt are required before another explicit precheck. Zero native protocol counters alone do not prove no persistent writes, because constructor preparation may archive history; invalid or lost execution replies remain unknown.

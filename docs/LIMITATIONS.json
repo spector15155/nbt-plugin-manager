@@ -137,9 +137,9 @@
   },
   {
     "id": "PM018",
-    "title": "USB/local CLI only; no network server or store",
-    "status": "not-implemented",
-    "enforcement": "no upload/listening endpoint or remote catalog in the manager",
+    "title": "General remote package management is unavailable",
+    "status": "partial",
+    "enforcement": "General plugin management remains disabled. A separate temporary Bluetooth lab service accepts authenticated status/inventory and one exact pinned store kit. It exposes no shell, caller path, factory plugin action or local-package policy override.",
     "exit_criteria": "Authenticated session, signed packages, bounded upload staging and the same transaction API before adding Wi-Fi.",
     "validation": "source review; network access limited to local AA control-port occupancy check"
   },
@@ -210,10 +210,10 @@
   {
     "id": "PM027",
     "title": "Bluetooth companion transport is not qualified",
-    "status": "planned",
-    "enforcement": "No Bluetooth manager service, package transport or remote mutation endpoint is currently shipped. ENET remains the implemented connection path. The proposed companion uses a dedicated SPP service with authenticated enrollment and bounded manager operations; it must not expose shell commands or arbitrary paths. Native HMI and Android must share confirmed backend state and all existing package, transaction and autostart gates.",
+    "status": "partial",
+    "enforcement": "APK 0.14.45 adds a temporary RAM-only standalone service, ENET certificate enrollment, mutually authenticated pinned TLS, bounded resumable inbox and one pinned store installer. Agent startup is explicit, expires and has no boot hook. NBT-AAD must be absent; all shared nodes must be absent before registration; only one newly correlated service/phone/node candidate may be opened. One agent and one transaction use separate settings locks. There is no shell endpoint or arbitrary path. Plugin mutations remain unavailable and deny-local-packages stays unchanged. See docs/BLUETOOTH_UPDATES.md.",
     "exit_criteria": "Verify a dedicated RFCOMM/SPP connection and exclusive link ownership on the supplied HU without consuming other btspp links. Confirm coexistence with NBT-AAD, media and calls. Qualify explicit service lifecycle, enrollment, bounded/resumable staging, complete package verification and interruption handling before enabling installations. Qualify autonomous agent startup separately from the HMI screen.",
-    "validation": "milestone-7/include/bluetooth_manager.hpp and src/bluetooth_manager.cpp demonstrate SppUuidRegister through BSS_GAP.SGBluetoothGap; src/main.cpp scans shared btspp nodes, so a separate UUID alone does not qualify coexistence. Android official RFCOMM connection/permission APIs reviewed. No new Bluetooth service or diagnostic was executed on the HU. See docs/PLAN.md. docs/BLUETOOTH_UPDATES.md specifies enrollment, independent lifecycle, transfer/commit states and the unresolved shared-node ownership problem. APK 0.14.44 collects only node metadata; no Bluetooth streams are opened."
+    "validation": "QNX ARM full agent and verified Mbed TLS 3.6.7 archive build; native-to-Java mutual TLS with fragmented data, idle timeout, wrong client and wrong HU certificate tests; companion inbox/ZIP/session/lock tests; Android protocol and actual QNX-style RAM-script fixtures. Service registration, node correlation, deregistration, coexistence, throughput and installation over physical HU Bluetooth remain unverified."
   },
   {
     "id": "PM028",
@@ -268,7 +268,23 @@
     "title": "Inventory child launch and asynchronous result collection need target verification",
     "status": "partial",
     "enforcement": "Store 0.1.4 uses QNX spawn with three explicit streams, reset signals and a fixed loader environment. Parent-side launch errors enter the private bounded log. UI catalog schema 2 validates PID plus per-request token; ECHILD cannot force acceptance of stale data. A 20-second wait ends with an error and no kill/restart/retry. Core and HMI are a pinned pair.",
-    "exit_criteria": "Collect the actual spawn return code and a fresh accepted catalog on this HU. Verify list rendering, focus and later use. Existing logs omit the original error code; the cause is not established. Bluetooth remains separate and disabled.",
+    "exit_criteria": "Collect the actual spawn return code and a fresh accepted catalog on this HU. Verify list rendering, focus and later use. Existing logs omit the original error code; the cause is not established. The temporary Bluetooth agent is separate from HMI and still needs hardware qualification.",
     "validation": "tests/test_reader_spawn.py captures QNX launch configuration/error handling; tests/test_ui_hmi.py covers ECHILD, stale requests and timeout; tests/test_ui_catalog.py covers parent/request binding. Native and APK builds. Session 101913 confirms previous kit installed and empty manager log."
+  },
+  {
+    "id": "PM035",
+    "title": "Manual store start is explicit and once per new HMI instance",
+    "status": "partial",
+    "enforcement": "The fixed start-store command accepts only the currently compiled nine-file kit, exact firmware/profile/trial and a later inactive HMI start_time. It refuses the old HMI instance, unresolved stop state, active mapping and a prior session attempt. After correlated unload it preserves the old checkpoint/attempt/arm in a private session journal before issuing one fresh permission. There is no remount, installation, autostart or automatic retry. The phone records intent and asks the user to stop CarPlay and Android Auto; projection state is not detected automatically.",
+    "exit_criteria": "Qualify manual start, HMI identity/time checks, memory use and stopped projection on the supplied HU. Acknowledged load does not verify UI health. No same-session replay or interrupted-state reset is available.",
+    "validation": "tests/test_store_session_start.py; Android tests/test_store_installer.py manual-start frame cases; QNX and APK builds. Target test pending."
+  },
+  {
+    "id": "PM036",
+    "title": "Compact HMI resource and reader lifecycle budget needs target verification",
+    "status": "partial",
+    "enforcement": "Store 0.1.5 has eight paged rows and one shared settings page: two states and 32 models versus 33 states and 263 models in 0.1.4. IDs stay below 150, XML below 8 KiB. One inventory request is allowed per plugin instance; its timer stops after a response, exit or timeout, including an unreaped child. System/HMI memory snapshots are collected around ENET installation and manual start.",
+    "exit_criteria": "Validate actual memory use and UI navigation on the supplied HU with phone projection stopped. The user reports a scanner low-memory fault and immediate hang while CarPlay was active; session logs only confirm file publication/load acknowledgements and do not establish the OOM cause.",
+    "validation": "tests/test_ui_hmi.py; tests/test_ui_resources.py resource-budget test; Android QNX read-command and installer tests. Source logs nbt-session-20261116-161908.log.txt and nbt-session-20261116-162610.log.txt."
   }
 ]

@@ -2,7 +2,9 @@
 
 Experimental plugin manager for NBT Evo ID5/ID6. Builds independently with QNX SDP 6.5.
 
-The new [installed-plugin browser](docs/UI.md) has icon rows and per-plugin settings pages. It is built separately under `build/ui-preview`; settings are currently read-only and the installed Android bundle is unchanged.
+The [installed-plugin browser](docs/UI.md) has icon rows and read-only settings pages. Its paired HMI/helper kit is bundled with the Android installer.
+
+The [Bluetooth companion](docs/BLUETOOTH_UPDATES.md) is a temporary RAM-only lab agent with ENET enrollment, authenticated inventory and one pinned store-update adapter. Hardware qualification is pending; there is no boot autostart or general remote plugin installer.
 
 **The default release is read-only diagnostics.** The package manager and HMI are lab-only. Native UI startup and recovery remain unqualified. The compiled firmware list contains an explicit trial profile; a matching fingerprint alone does not verify startup or recovery. A private expiring one-shot permission is also required.
 
@@ -37,7 +39,7 @@ Tests use temporary files and simulated failures. They do not run mount commands
 
 The lab engine supports install, update, enable, disable, remove, rollback, and interrupted-operation recovery. It accepts five-file `Npm*` PluginApp packages and a six-file `NbtAad` adapter. Existing Android Auto must be explicitly adopted first.
 
-Factory plugins and `NpmManager` are protected. Install scripts, dependencies, shared-library packages, network uploads, and automatic updates are unsupported.
+Factory plugins and `NpmManager` are protected by the general package engine. Install scripts, dependencies, shared-library packages, general network package installation and automatic updates are unsupported. The separate store updater accepts only its compiled kit.
 
 ## Layout
 
@@ -45,6 +47,7 @@ Factory plugins and `NpmManager` are protected. Install scripts, dependencies, s
 | --- | --- |
 | `src/` | Diagnostic CLI and lab transaction engine |
 | `hmi/` | Experimental BMW HMI integration and startup guard |
+| `companion/` | Temporary authenticated Bluetooth agent and bounded transfer protocol |
 | `assets/` | Menu icon |
 | `tools/` | Packaging, resources, rescue, and documentation tools |
 | `tests/` | Host tests and failure injection |

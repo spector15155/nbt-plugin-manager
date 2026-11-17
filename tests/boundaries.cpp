@@ -20,6 +20,7 @@ bool PluginApp::onInit() { if (initMode == 2) throw 42; return initMode != 0; }
 void PluginApp::addHandler(unsigned, const ActionDelegate&) { ++handlers; if (throwHandler) throw 42; }
 void PluginApp::addHandler(unsigned,unsigned,const ActionDelegate&) { ++handlers; if (throwHandler) throw 42; }
 void PluginApp::post(Runnable*, unsigned) { ++posts; if (throwPost) throw 42; }
+void PluginApp::triggerEvent(unsigned) { if(throwModel) throw 42; }
 void PluginApp::updateModel(unsigned, const char*) { ++models; if (throwModel) throw 42; }
 void PluginApp::updateModel(unsigned,bool) { ++models; if (throwModel) throw 42; }
 void PluginApp::updateModel(unsigned,const ImageID&) { ++models; if (throwModel) throw 42; }
@@ -74,7 +75,9 @@ int main() {
     failed = false; throwHandler = false; throwModel = true; handlers=0;
     assert(!init(&self) && failed && !polling && models == 1 && child==0);
     assert(!unavailable(NULL,parcel));
-    failed = false; polling = true; child = 0; throwPost = true;
+    failed = false; polling = true; child = 0; throwPost = true;throwModel=false;
+    poll(NULL);assert(!failed && !polling && posts==0); // Completed inventory has no permanent idle timer.
+    polling=true;readerPending=true;readerDeadline=monotonic()+20000000000ULL;
     poll(NULL); assert(failed && !polling && posts == 1);
     failed = false; polling = true; throwFinalize = true;
     finalize(&self); assert(failed && !polling && !app && finalizes == 1);

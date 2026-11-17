@@ -41,7 +41,7 @@ build/lab/nbtpm-manual-load: src/manual_discovery.cpp src/manual_protocol.hpp sr
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LOAD_CHECK -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
 build/lab/nbtpm-registered-start: src/manual_discovery.cpp src/manual_protocol.hpp src/registered_start.hpp src/fs.hpp src/settings.hpp src/operation_lock.hpp src/engine.hpp src/package.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp Makefile | build/lab
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_REGISTERED_CHECK -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
-build/lab/nbtpm-store-install: src/manual_discovery.cpp src/store_install.hpp src/ram_payload.hpp src/store_baseline.hpp src/store_install_pins.hpp src/qnx_process.hpp src/process_modules.hpp src/manual_protocol.hpp src/fs.hpp src/settings.hpp src/operation_lock.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp Makefile | build/lab
+build/lab/nbtpm-store-install: src/manual_discovery.cpp src/store_install.hpp src/store_session_start.hpp src/store_unload_history.hpp src/ram_payload.hpp src/store_baseline.hpp src/store_install_pins.hpp src/qnx_process.hpp src/process_modules.hpp src/manual_protocol.hpp src/fs.hpp src/settings.hpp src/operation_lock.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp Makefile | build/lab
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_STORE_INSTALL -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
 build/lab/nbtpm-store-unload: src/manual_discovery.cpp src/store_unload.hpp src/store_baseline.hpp src/store_install_pins.hpp src/qnx_process.hpp src/process_modules.hpp src/manual_protocol.hpp src/fs.hpp src/settings.hpp src/operation_lock.hpp hmi/approved_profiles.hpp Makefile | build/lab
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_STORE_UNLOAD -o $@ src/manual_discovery.cpp -lcrypto -lang-c++
@@ -55,6 +55,14 @@ test:
 	python3 tests/test_recovery_probe.py
 	python3 tests/test_startup_review.py
 	python3 tests/test_manual_protocol.py
+	python3 tests/test_gap_service_state.py
+	python3 tests/test_catalog_archive.py
+	python3 tests/test_install_result.py
+	python3 tests/test_companion_inbox.py
+	python3 tests/test_companion_zip.py
+	python3 tests/test_companion_session.py
+	python3 tests/test_companion_process_table.py
+	python3 tests/test_companion_install_result.py
 	python3 tests/test_manual_registration.py
 	python3 tests/test_manual_version.py
 	python3 tests/test_manual_load.py
@@ -67,5 +75,6 @@ test:
 	python3 tests/test_process_modules.py
 	python3 tests/test_ram_payload.py
 	python3 tests/test_store_install.py
+	python3 tests/test_store_session_start.py
 	python3 tests/test_store_unload.py
 	python3 tests/test_store_unload_transport.py

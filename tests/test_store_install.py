@@ -26,7 +26,7 @@ static unsigned observations=0;
 uint64_t inactive(unsigned,uint64_t start,uint64_t,uint64_t){
     ++observations;
     npm::need(mode!="mapped-at-unload" || observations<3,"PM029","Mapped after preparation");
-    npm::need(mode!="mapped" && mode!="unresolved","PM029","Synthetic mapped/incomplete observation");
+    npm::need(mode!="mapped" && mode!="unresolved" && mode!="review-mapped","PM029","Synthetic mapped/incomplete observation");
     return mode=="changed" && start?start+1:1000000000ULL;
 }
 int main(int argc,char**argv){
@@ -36,6 +36,7 @@ int main(int argc,char**argv){
     zeroRamLinks=mode=="ram-zero-links";
     qnxRamLinks=mode=="ram-qnx-links";
     try{
+        if(mode=="review-only" || mode=="review-mapped"){uint64_t start=0;bool old=false;std::cout<<npm::reviewStore(npm::Layout(argv[1]),123,inactive,start,old)<<" "<<start<<" "<<old<<"\n";return 0;}
         npm::StoreInstall install(npm::Layout(argv[1]),std::string(32,'a'),123,inactive);
         if(install.isCurrent()){std::cout<<"CURRENT\n";return 0;}
         if(mode=="preflight-only"){std::cout<<"CHECKED\n";return 0;}
@@ -286,4 +287,41 @@ class StoreInstallTests(unittest.TestCase):
     self.assertTrue((r/'var/opt/nbtpm/volume-uncertain').is_file());self.assertFalse((r/'var/opt/nbtpm/hmi-arm').exists())
     self.run_install(r,ok=False)
 
+ def unload_history(self,r,start=500000000):
+    state=r/'var/opt/nbtpm';fp=(state/'hmi-attempt').read_text().strip()
+    text='NBTPM-STORE-UNLOAD-1\n'+fp+'\n'+hashlib.sha256(self.old['bootstrap.npm']).hexdigest()+'\n'+hashlib.sha256(self.old['libNpmManager.so']).hexdigest()+'\n123\n'+str(start)+'\n'
+    file=state/'store-unload-attempt';file.write_text(text);file.chmod(0o600);return file,text
+ def test_older_unload_history_is_preserved_after_verified_new_unmapped_hmi(self):
+    r=self.fixture();file,text=self.unload_history(r);self.run_install(r)
+    self.assertEqual(file.read_text(),text);self.assertTrue((r/'var/opt/nbtpm/hmi-arm').is_file())
+ def test_unload_from_same_or_newer_hmi_is_not_ignored(self):
+    for start in (1000000000,2000000000):
+        r=self.fixture();file,text=self.unload_history(r,start);self.run_install(r,ok=False)
+        self.assertEqual(file.read_text(),text);self.assertFalse((r/'var/opt/nbtpm/store-install-attempt').exists())
+ def test_history_requires_canonical_identity_metadata_and_paired_observations(self):
+    cases=['fingerprint','kit','library','trailing','same-hmi','mode','link','symlink','orphan-result','ack','result']
+    for case in cases:
+        with self.subTest(case=case):
+            r=self.fixture();file,text=self.unload_history(r);state=r/'var/opt/nbtpm'
+            if case=='fingerprint':file.write_text(text.replace((state/'hmi-attempt').read_text().strip(),'0'*64))
+            elif case=='kit':file.write_text(text.replace(hashlib.sha256(self.old['bootstrap.npm']).hexdigest(),'0'*64))
+            elif case=='library':file.write_text(text.replace(hashlib.sha256(self.old['libNpmManager.so']).hexdigest(),'0'*64))
+            elif case=='trailing':file.write_text(text+'extra\n')
+            elif case=='same-hmi':file.write_text(text.replace('500000000','1000000000'))
+            elif case=='mode':file.chmod(0o644)
+            elif case=='link':os.link(file,state/'other-history')
+            elif case=='symlink':file.rename(state/'other-history');file.symlink_to('other-history')
+            elif case=='orphan-result':p=state/'store-unload-result';p.write_text('NBTPM-STORE-UNLOAD-RESULT-1\nunmapped\n21\n20\n');p.chmod(0o600)
+            elif case=='ack':p=state/'store-unload-ack';p.write_text('wrong\n');p.chmod(0o600)
+            elif case=='result':
+                p=state/'store-unload-ack';p.write_text('NBTPM-STORE-UNLOAD-ACK-1\n');p.chmod(0o600)
+                p=state/'store-unload-result';p.write_text('NBTPM-STORE-UNLOAD-RESULT-1\nunknown-format\n21\n20\n');p.chmod(0o600)
+            self.run_install(r,ok=False);self.assertFalse((state/'store-install-attempt').exists());self.assertEqual((r/'fs/sda0/opt/nbtpm/nbtpm').read_bytes(),self.old['nbtpm'])
+ def test_readonly_review_needs_no_payload_and_does_not_create_files(self):
+    r=self.fixture();file,text=self.unload_history(r)
+    for p in (r/'dev/shmem').iterdir():p.unlink()
+    before={str(p.relative_to(r)):p.read_bytes() for p in r.rglob('*') if p.is_file()}
+    result=self.run_install(r,'review-only');self.assertIn('ready 1000000000 1',result.stdout)
+    after={str(p.relative_to(r)):p.read_bytes() for p in r.rglob('*') if p.is_file()};self.assertEqual(before,after)
+    self.run_install(r,'review-mapped',False);self.assertEqual(file.read_text(),text)
 if __name__=='__main__':unittest.main()

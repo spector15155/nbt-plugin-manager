@@ -27,7 +27,7 @@ Generated with `python tools/limitations.py`. Edit the JSON source, then regener
 | PM015 | Identical package or state is a no-op | enforced |
 | PM016 | One operation and one candidate per package ID | partial |
 | PM017 | Parked-state confirmation is manual; Android Auto must be stopped | partial |
-| PM018 | USB/local CLI only; no network server or store | not-implemented |
+| PM018 | General remote package management is unavailable | partial |
 | PM019 | Native plugins are not sandboxed | architectural |
 | PM020 | HMI UX/ABI and bootstrap are experimental | partial |
 | PM021 | Only a read-only diagnostic release may be used before bench qualification | enforced |
@@ -36,7 +36,7 @@ Generated with `python tools/limitations.py`. Edit the JSON source, then regener
 | PM024 | Independent one-shot recovery gate has no qualified boot integration | partial |
 | PM025 | Native settings-root alias support requires target qualification | partial |
 | PM026 | Manual startup of an already registered PluginApp is incomplete | partial |
-| PM027 | Bluetooth companion transport is not qualified | planned |
+| PM027 | Bluetooth companion transport is not qualified | partial |
 | PM028 | Installed-plugin UI is a bounded, view-only preview | partial |
 | PM029 | The fixed store installer still needs target and interruption qualification | partial |
 | PM030 | Live store unload is an unqualified one-time experiment | partial |
@@ -44,3 +44,5 @@ Generated with `python tools/limitations.py`. Edit the JSON source, then regener
 | PM032 | Only verified preparation failures before unload can be archived | partial |
 | PM033 | Completed install intents are archived only for the pinned baseline | partial |
 | PM034 | Inventory child launch and asynchronous result collection need target verification | partial |
+| PM035 | Manual store start is explicit and once per new HMI instance | partial |
+| PM036 | Compact HMI resource and reader lifecycle budget needs target verification | partial |

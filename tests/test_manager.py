@@ -27,10 +27,14 @@ class ManagerTests(unittest.TestCase):
         cls.cli = Path(cls.build.name) / "nbtpm"
         cls.inspector = Path(cls.build.name) / "nbtpm-inspect"
         cls.boundaries = Path(cls.build.name) / "boundaries"
+        # Test real per-file fsync/fault paths without flushing every unrelated
+        # host/WSL mount. This suite does not qualify power-loss durability.
+        sync_fixture=Path(cls.build.name)/"no_global_sync.cpp"
+        sync_fixture.write_text('#include <unistd.h>\nextern "C" void sync(void) throw() {}\n')
         for source, output in (("tests/driver.cpp", cls.driver), ("src/main.cpp", cls.cli), ("src/inspect.cpp", cls.inspector),
                                ("tests/boundaries.cpp", cls.boundaries)):
             subprocess.run([os.environ.get("CXX", "g++"), "-std=gnu++98", "-Wall", "-Wextra",
-                            "-Wno-deprecated-declarations", "-DNBTPM_HOST", str(ROOT / source),
+                            "-Wno-deprecated-declarations", "-DNBTPM_HOST", str(ROOT / source), str(sync_fixture),
                             "-lcrypto", "-o", str(output)], check=True)
 
     @classmethod

@@ -11,4 +11,4 @@ lines = ["# Limitations", "", "PM codes are stable error and task identifiers.",
          "| Code | Restriction | Status |", "| --- | --- | --- |"]
 for item in items:
     lines.append(f"| {item['id']} | {item['title']} | {item['status']} |")
-(root / "docs/LIMITATIONS.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+(root / "docs/LIMITATIONS.md").write_bytes(("\n".join(lines) + "\n").encode("utf-8"))

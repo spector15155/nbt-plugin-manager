@@ -30,6 +30,7 @@ public:
     void addHandler(unsigned, const ActionDelegate&);
     void addHandler(unsigned, unsigned, const ActionDelegate&);
     void post(Runnable*, unsigned);
+    void triggerEvent(unsigned);
     void updateModel(unsigned, const char*);
     void updateModel(unsigned, bool);
     void updateModel(unsigned, const ImageID&);
