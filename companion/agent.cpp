@@ -6,6 +6,7 @@
 #include "session.hpp"
 #include "store_commit.hpp"
 #include "gap_service.hpp"
+#include "spp_gate.hpp"
 #include "tls_stream.h"
 #include "lease_lock.hpp"
 #include "../src/qnx_process.hpp"
@@ -95,6 +96,8 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl){
     std::string client=ramRead(prefix+"-client.pem",32768),certificate,key,error;
     npm::need(nbt_companion::CreateServerIdentity(certificate,key,error),"BT010","Cannot create secure identity: "+error);
     ramText(prefix+"-server.pem",certificate);
+    npm_companion::SppGate mediaGate;std::string gateError;
+    npm::need(mediaGate.attach("/dev/btspp0",&gateError),"BT010",gateError.empty()?std::string("Bluetooth media gate did not attach"):gateError);
     npm_companion::GapService gap;npm_companion::StartGuard guard;guard.nbtAadAbsent=true;
     npm::need(gap.start(guard),"BT010",gap.lastError());uint64_t expires=npmcompanion::nowMs()+ttl*1000ULL,readyDeadline=npmcompanion::nowMs()+15000;
     while(!gap.registered() && !stopped && npmcompanion::nowMs()<readyDeadline){npm::need(gap.state()!=npm_companion::Failed,"BT010",gap.lastError());usleep(100000);}

@@ -19,11 +19,11 @@ def main():
     tls=ROOT/'build/companion-tls/target/armv7/libnbt_companion_tls.a'
     if not tls.is_file():raise RuntimeError('Build tools/build_companion_tls.py first')
     output=BUILD/'nbtpm-companion'
-    command=[str(sdk/'usr/bin/qcc.exe'),'-Vgcc_ntoarmv7le_cpp','-O2','-Wall','-D_QNX_SOURCE','-DNBTPM_COMPANION_LAB','-march=armv7-a','-mfpu=vfpv3','-mfloat-abi=softfp','-I'+str(BUILD),'-I'+str(ROOT/'companion'),'-o',str(output),str(ROOT/'companion/agent.cpp'),str(ROOT/'companion/gap_service.cpp'),str(tls),'-lcrypto','-lz','-lsocket','-lang-c++']
+    command=[str(sdk/'usr/bin/qcc.exe'),'-Vgcc_ntoarmv7le_cpp','-O2','-Wall','-D_QNX_SOURCE','-DNBTPM_COMPANION_LAB','-march=armv7-a','-mfpu=vfpv3','-mfloat-abi=softfp','-I'+str(BUILD),'-I'+str(ROOT/'companion'),'-o',str(output),str(ROOT/'companion/agent.cpp'),str(ROOT/'companion/gap_service.cpp'),str(ROOT/'companion/spp_gate.cpp'),str(tls),'-lcrypto','-lz','-lsocket','-lang-c++']
     subprocess.run(command,env=environment,check=True)
     raw=output.read_bytes();assert raw[:7]==b'\x7fELF\x01\x01\x01' and struct.unpack_from('<HH',raw,16)==(2,40)
     assert len(raw)<=8*1024*1024,'Agent exceeds explicit RAM upload budget'
-    for token in [b'NBTPMB01',b'NbtStoreDebug',b'NBTPM-BT-LEASE-1',digest.encode()]:assert token in raw,token
+    for token in [b'NBTPMB01',b'NbtStoreDebug',b'NBTPM-BT-LEASE-1',b'NBTMediaMainApp',digest.encode()]:assert token in raw,token
     if not (args.android_root/'app/src/main').is_dir():
         print('Built temporary agent:',output,'(pass --android-root to export APK assets)');return
     assets=args.android_root/'app/src/main/assets/companion';assets.mkdir(parents=True,exist_ok=True)
