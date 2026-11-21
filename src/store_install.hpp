@@ -299,7 +299,10 @@ inline const char* reviewStore(const Layout& l,unsigned pid,StoreInstall::Inacti
     bool fresh=!exists(plugin)&&!exists(l.state);
     if(!fresh){
         std::string kit=verifiedStoreKit(l);
-        if(kit==storeKitDigest){std::string history=l.settingsRoot.file("store-install-"+std::string(storeKitDigest).substr(0,16)+"/load-intent");path(history);need(exists(history),"PM029","Current kit has incomplete installation history");return "already_installed";}
+        if(kit==storeKitDigest){
+            std::string history=l.settings()+"/store-install-"+std::string(storeKitDigest).substr(0,16)+"/load-intent";
+            path(history);need(exists(history),"PM029","Current kit has incomplete installation history");return "already_installed";
+        }
     }
     uint64_t dev=0,ino=0;if(exists(plugin+"/libNpmManager.so")){struct stat s=regular(plugin+"/libNpmManager.so");dev=s.st_dev;ino=s.st_ino;}
     started=inactive(pid,0,dev,ino);need(started!=0,"PM029","HMI identity is unavailable");

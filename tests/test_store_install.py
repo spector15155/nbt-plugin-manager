@@ -317,6 +317,25 @@ class StoreInstallTests(unittest.TestCase):
                 p=state/'store-unload-ack';p.write_text('NBTPM-STORE-UNLOAD-ACK-1\n');p.chmod(0o600)
                 p=state/'store-unload-result';p.write_text('NBTPM-STORE-UNLOAD-RESULT-1\nunknown-format\n21\n20\n');p.chmod(0o600)
             self.run_install(r,ok=False);self.assertFalse((state/'store-install-attempt').exists());self.assertEqual((r/'fs/sda0/opt/nbtpm/nbtpm').read_bytes(),self.old['nbtpm'])
+ def current_kit(self,r):
+    plugin=r/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager';helper=r/'fs/sda0/opt/nbtpm'
+    for name,data in self.new.items():
+        p=(plugin if name.startswith(('libNpm','Npm')) else helper)/name
+        p.write_bytes(data);p.chmod(0o755 if name in ['libNpmManager.so','nbtpm','nbtpm-inspect','nbtpm-boot-guard'] else 0o600 if name=='bootstrap.npm' else 0o644)
+    return r/'var/opt/nbtpm'/('store-install-'+self.digest[:16])
+ def test_current_kit_review_reads_nested_journal_and_writes_nothing(self):
+    r=self.fixture();history=self.current_kit(r);history.mkdir(mode=0o700)
+    intent=history/'load-intent';intent.write_text('NBTPM-STORE-INSTALL-1\n');intent.chmod(0o600)
+    before={str(p.relative_to(r)):p.read_bytes() for p in r.rglob('*') if p.is_file()}
+    result=self.run_install(r,'review-only');self.assertIn('already_installed 0 0',result.stdout)
+    after={str(p.relative_to(r)):p.read_bytes() for p in r.rglob('*') if p.is_file()};self.assertEqual(before,after)
+ def test_current_kit_without_journal_is_incomplete_history(self):
+    r=self.fixture();self.current_kit(r)
+    before={str(p.relative_to(r)):p.read_bytes() for p in r.rglob('*') if p.is_file()}
+    result=self.run_install(r,'review-only',False)
+    self.assertIn('PM029: Current kit has incomplete installation history',result.stderr)
+    self.assertNotIn('PM025',result.stderr)
+    after={str(p.relative_to(r)):p.read_bytes() for p in r.rglob('*') if p.is_file()};self.assertEqual(before,after)
  def test_readonly_review_needs_no_payload_and_does_not_create_files(self):
     r=self.fixture();file,text=self.unload_history(r)
     for p in (r/'dev/shmem').iterdir():p.unlink()
