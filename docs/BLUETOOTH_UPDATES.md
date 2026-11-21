@@ -4,7 +4,7 @@ APK 0.14.46 adds an experimental RAM-only HU agent and a phone catalog. QNX comp
 
 ## Start a debug session
 
-1. Exit Android Auto, then use **Force Stop** in its iDrive menu. Disconnecting Wi-Fi alone does not stop its daemon. Keep the vehicle parked with stable power.
+1. Android Auto may stay connected. Keep the vehicle parked with stable power. Stop Android Auto only when a store install has previously run out of memory.
 2. In phone Settings, open ENET setup and connect SSH as before.
 3. Press **Start temporary Bluetooth agent**. The app transfers its pinned agent and the phone's public certificate to HU RAM, verifies the bytes and starts one 20-minute lease.
 4. Return to the catalog, select the paired HU and connect Bluetooth. The first connection must begin within two minutes of service registration.
@@ -16,11 +16,11 @@ There is no boot hook or autostart. A HU restart loses the agent; ENET is needed
 
 The fixed service is `NbtStoreDebug`, UUID `f861b20a-c7b1-4cf3-8908-59b049a1b8d0`. It uses `BSS_GAP.SGBluetoothGap` 35.0.
 
-NBT-AAD scans shared `/dev/btsppN` streams. Another UUID alone cannot isolate this agent. This debug build therefore requires NBT-AAD to be absent and every local btspp0..7 node to be absent before registration. It opens only one newly created character device after the exact service request/completion and phone address correlate. An ambiguous or competing link stops the agent. It never peeks at an unknown stream.
+NBT-AAD holds the one phone-opened `/dev/btspp0` stream for its session. This agent leaves that node alone. The phone listens as `NbtStoreDebug`. The car then dials that service through `BtCtrl` / `nbtstore`, and the agent opens `/dev/nbtstore` when it appears. A phone-opened node is still accepted when it is new for this lease. Nodes already held at start, and GAP traffic for other services, do not end the lease. The agent never peeks at an unknown stream.
 
 This is controlled debug correlation, not proof of exclusive ownership. Calls, media, BMW Apps and other stock readers may still compete. Production coexistence needs a verified descriptor handoff or a reviewed shared-link broker. Deregistration is attempted only for this service after confirmed registration; its target behavior remains unverified.
 
-After an authenticated disconnect, reconnect is allowed only when all nodes disappear and the original phone requests the service again within 30 seconds. There are at most eight connections per lease. Reconnect never replays a commit.
+After a phone-opened link closes, that new node must disappear before the same phone can open another. A car-opened `/dev/nbtstore` link can be dialled again while Android Auto keeps `/dev/btspp0`. There are at most eight connections per lease. Reconnect never replays a commit.
 
 ## Authentication and bounds
 
@@ -46,6 +46,6 @@ App installation, update, removal and editable autostart remain unavailable. The
 
 ## Next target test
 
-First test registration, authenticated status/inventory and stopping the agent. Save the phone session log on success or failure. Confirm Android Auto is stopped and verify that unrelated Bluetooth functions are unaffected. Only then qualify transfer and the pinned store transaction on hardware. Automatic rollback and power-loss recovery remain unqualified; this agent does not supply them.
+First test registration, authenticated status/inventory and stopping the agent with Android Auto left connected. Save the phone session log on success or failure. Confirm the agent log shows the car dial and `/dev/nbtstore`, and that hands-free audio still works. Only then qualify transfer and the pinned store transaction on hardware. Automatic rollback and power-loss recovery remain unqualified; this agent does not supply them.
 
 The 0.14.45 target failure occurred before service registration: `BT006: Unrecognized process record` on the QNX `pid name` header. 0.14.46 accepts only that exact optional first header and still rejects other malformed rows. One retained agent executable blocks another bootstrap upload until a normal HU restart, bounding repeated failed-start RAM use.

@@ -24,39 +24,55 @@ static void successfulCorrelation() {
 
 static void expectedPhoneAndUuidCase() {
     GapServiceState s; assert(s.begin(0, "AA-BB-CC-DD-EE-FF")); assert(s.registrationResult(true, 1));
-    assert(s.event(kGapServiceRequest, kAddress, "NBTSTOREDEBUG", 2) == false);
-    assert(s.state() == Failed); // only exact service name / UUID is accepted, case-sensitive service name
+    assert(s.event(kGapServiceRequest, kAddress, "NBTSTOREDEBUG", 2));
+    assert(s.state() == Waiting); // another name is ignored; the lease stays up
     GapServiceState ok; assert(ok.begin(0, "AA-BB-CC-DD-EE-FF")); assert(ok.registrationResult(true, 1));
     std::string upper = kUuid; for (size_t i=0;i<upper.size();++i) if (upper[i]>='a'&&upper[i]<='f') upper[i]-=32;
     assert(ok.event(kGapServiceRequest, kAddress, upper, 2));
     assert(ok.event(kGapServiceRequestComplete, kAddress, upper, 3));
 }
 
-static void failClosed() {
+static void otherTrafficStaysUp() {
     GapServiceState wrong; assert(wrong.begin(0, "")); assert(wrong.registrationResult(true, 1));
-    assert(!wrong.event(kGapServiceRequest, kAddress, "SPP", 2));
+    assert(wrong.event(kGapServiceRequest, kAddress, "SPP", 2));
+    assert(wrong.state() == Waiting);
+    assert(wrong.event(kGapServiceRequest, kAddress, kUuid, 3));
 
     GapServiceState wrongPhone; assert(wrongPhone.begin(0, "11:22:33:44:55:66")); assert(wrongPhone.registrationResult(true, 1));
-    assert(!wrongPhone.event(kGapServiceRequest, kAddress, kUuid, 2));
+    assert(wrongPhone.event(kGapServiceRequest, kAddress, kUuid, 2));
+    assert(wrongPhone.state() == Waiting);
+    assert(wrongPhone.event(kGapServiceRequest, "11:22:33:44:55:66", kUuid, 3));
 
     GapServiceState noRequest; assert(noRequest.begin(0, "")); assert(noRequest.registrationResult(true, 1));
-    assert(!noRequest.event(kGapServiceRequestComplete, kAddress, kUuid, 2));
+    assert(noRequest.event(kGapServiceRequestComplete, kAddress, kUuid, 2));
+    assert(noRequest.state() == Waiting);
 
     GapServiceState competing; assert(competing.begin(0, "")); assert(competing.registrationResult(true, 1));
     assert(competing.event(kGapServiceRequest, kAddress, kUuid, 2));
-    assert(!competing.event(kGapServiceRequest, "11:22:33:44:55:66", kUuid, 3));
+    assert(competing.event(kGapServiceRequest, "11:22:33:44:55:66", kUuid, 3));
+    assert(competing.event(kGapServiceRequestComplete, kAddress, kUuid, 4));
+    std::vector<NodeIdentity> one(1, NodeIdentity("/dev/btspp0", 1, 2));
+    assert(competing.observeNodes(one, 5));
+    Candidate kept; assert(competing.takeCandidate(kept));
 
     GapServiceState earlyNode; assert(earlyNode.begin(0, "")); assert(earlyNode.registrationResult(true, 1));
-    std::vector<NodeIdentity> one(1, NodeIdentity("/dev/btspp2", 1, 2));
-    assert(!earlyNode.observeNodes(one, 2));
+    std::vector<NodeIdentity> held(1, NodeIdentity("/dev/btspp0", 7, 8));
+    earlyNode.rememberBaseline(held);
+    assert(earlyNode.observeNodes(held, 2));
+    assert(earlyNode.state() == Waiting);
 
     GapServiceState two; assert(two.begin(0, "")); assert(two.registrationResult(true, 1));
     assert(two.event(kGapServiceRequest, kAddress, kUuid, 2)); assert(two.event(kGapServiceRequestComplete, kAddress, kUuid, 3));
     std::vector<NodeIdentity> many; many.push_back(NodeIdentity("/dev/btspp0",1,2)); many.push_back(NodeIdentity("/dev/btspp1",1,3));
-    assert(!two.observeNodes(many, 4));
+    assert(two.observeNodes(many, 4));
+    assert(two.state() == Waiting);
+    Candidate none; assert(!two.takeCandidate(none));
 
     GapServiceState refused; assert(refused.begin(0, "")); assert(refused.registrationResult(true, 1));
-    assert(!refused.event(kGapServiceRequestError, kAddress, kUuid, 2));
+    assert(refused.event(kGapServiceRequest, kAddress, kUuid, 2));
+    assert(refused.event(kGapServiceRequestError, kAddress, kUuid, 3));
+    assert(refused.state() == Waiting);
+    assert(refused.event(kGapServiceRequest, kAddress, kUuid, 4));
 }
 
 static void invalidInputsAndTimeouts() {
@@ -66,7 +82,8 @@ static void invalidInputsAndTimeouts() {
     assert(isDebugService(kName)); assert(isDebugService(kUuid)); assert(!isDebugService("NbtStoreDebug2"));
 
     GapServiceState reg; assert(reg.begin(0, "")); assert(!reg.timeout(15001)); assert(reg.state() == Failed);
-    GapServiceState lease; assert(lease.begin(0, "")); assert(lease.registrationResult(true, 1)); assert(!lease.timeout(120002));
+    GapServiceState lease; assert(lease.begin(0, "")); assert(lease.registrationResult(true, 1));
+    assert(lease.timeout(120002)); assert(lease.state() == Waiting);
 }
 
 static void longInitialWindowAndRearm() {
@@ -88,11 +105,18 @@ static void longInitialWindowAndRearm() {
     GapServiceState late; assert(late.begin(0, "")); assert(late.registrationResult(true, 1));
     assert(late.event(kGapServiceRequest, kAddress, kUuid, 2));
     assert(late.event(kGapServiceRequestComplete, kAddress, kUuid, 3));
-    assert(!late.observeNodes(node, 3004)); // more than 3 seconds after Complete
+    std::vector<NodeIdentity> already(1, NodeIdentity("/dev/btspp0", 1, 1));
+    late.rememberBaseline(already);
+    assert(late.observeNodes(already, 3004)); // held node, no new node within 3 seconds
+    assert(late.state() == Waiting);
+    Candidate stale; assert(!late.takeCandidate(stale));
+    std::vector<NodeIdentity> both = already; both.push_back(node[0]);
+    assert(late.extraNodes(both));
+    assert(!late.extraNodes(already));
 }
 
 int main() {
-    successfulCorrelation(); expectedPhoneAndUuidCase(); failClosed(); invalidInputsAndTimeouts(); longInitialWindowAndRearm();
+    successfulCorrelation(); expectedPhoneAndUuidCase(); otherTrafficStaysUp(); invalidInputsAndTimeouts(); longInitialWindowAndRearm();
     puts("gap service state tests passed");
     return 0;
 }

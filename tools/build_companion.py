@@ -23,7 +23,7 @@ def main():
     subprocess.run(command,env=environment,check=True)
     raw=output.read_bytes();assert raw[:7]==b'\x7fELF\x01\x01\x01' and struct.unpack_from('<HH',raw,16)==(2,40)
     assert len(raw)<=8*1024*1024,'Agent exceeds explicit RAM upload budget'
-    for token in [b'NBTPMB01',b'NbtStoreDebug',b'NBTPM-BT-LEASE-1',b'NBTMediaMainApp',digest.encode()]:assert token in raw,token
+    for token in [b'NBTPMB01',b'NbtStoreDebug',b'NBTPM-BT-LEASE-1',b'NBTMediaMainApp',b'/dev/nbtstore',b'BtCtrl',digest.encode()]:assert token in raw,token
     if not (args.android_root/'app/src/main').is_dir():
         print('Built temporary agent:',output,'(pass --android-root to export APK assets)');return
     assets=args.android_root/'app/src/main/assets/companion';assets.mkdir(parents=True,exist_ok=True)

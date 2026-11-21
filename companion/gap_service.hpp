@@ -4,11 +4,12 @@
 #define NBTPM_COMPANION_GAP_SERVICE_HPP
 
 #include "gap_service_state.hpp"
+#include "car_dial.hpp"
 
 namespace npm_companion {
 
 struct StartGuard {
-    bool nbtAadAbsent;                 // caller must prove this from the target process table; unknown means false
+    bool nbtAadAbsent;                 // retained for callers; Android Auto may keep running
     std::string expectedPhoneAddress;  // optional pinned MAC; empty captures the first exact-service Complete
     StartGuard() : nbtAadAbsent(false) {}
 };
@@ -27,11 +28,14 @@ public:
     ~GapService();
     bool start(const StartGuard& guard);
     bool registered() const;
-    // Wait up to timeoutMs for the single correlated node. The initial phone window is 120s; node must appear
-    // within 3s after a matching ServiceRequestComplete. Returns false on timeout or terminal failure.
+    // Wait up to timeoutMs for one new phone-opened node. Nodes already held when the lease started are ignored.
     bool nextCandidate(Candidate& candidate, int timeoutMs);
-    // Reuse the still-registered service for another link after the prior stream closed. Requires NBT-AAD absent,
-    // caller-confirmed previous stream close, all btspp nodes absent, and the same captured phone address.
+    // The car-opened link on /dev/nbtstore, once the phone is listening and the stack has connected it.
+    bool pollCarLink(Candidate& out);
+    void releaseCarLink();
+    // True when no phone-opened node remains beyond the ones held at start.
+    bool settledNodes();
+    // Reuse the still-registered service after the prior phone-opened stream closed.
     bool rearm(const RearmGuard& guard);
     // Attempts deregistration of only NbtStoreDebug, on a fresh DSI connection, and waits at most 2 seconds.
     void stop();

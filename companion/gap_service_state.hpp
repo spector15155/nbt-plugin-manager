@@ -97,43 +97,60 @@ public:
     }
 
     bool event(uint32_t id, const std::string& address, const std::string& service, uint64_t nowMs) {
-        if (state_ != Waiting) return fail("service event outside candidate window");
-        if (nowMs > deadlineMs_) return fail("phone service request timed out");
+        // Other profiles, including Android Auto, share this GAP client. Their events stay on the lease.
+        if (state_ != Waiting) return true;
         const std::string normalized = normalizeAddress(address);
-        if (normalized.empty()) return fail("phone service event has invalid address");
-        if (service.empty() || !isDebugService(service)) return fail("competing or unidentified Bluetooth service event");
-        if (id == kGapServiceRequestError) return fail("Bluetooth service request was refused");
+        if (normalized.empty() || service.empty() || !isDebugService(service)) return true;
+        if (id == kGapServiceRequestError) {
+            haveRequest_ = false;
+            complete_ = false;
+            return true;
+        }
         if (id == kGapServiceRequest) {
-            if (haveRequest_ || complete_) return fail("competing phone service request");
-            if (!expectedAddress_.empty() && expectedAddress_ != normalized) return fail("request came from an unpinned phone");
+            if (haveRequest_ || complete_) return true;
+            if (!expectedAddress_.empty() && expectedAddress_ != normalized) return true;
             haveRequest_ = true;
             requestAddress_ = normalized;
             requestAtMs_ = nowMs;
             return true;
         }
         if (id == kGapServiceRequestComplete) {
-            if (!haveRequest_ || complete_) return fail("service completion has no unique matching request");
+            if (!haveRequest_ || complete_) return true;
             if (requestAddress_ != normalized || nowMs < requestAtMs_ || nowMs - requestAtMs_ > kRequestCompleteWindowMs)
-                return fail("service completion does not match the request");
+                return true;
             complete_ = true;
             completeAtMs_ = nowMs;
             candidateAddress_ = normalized;
             if (expectedAddress_.empty()) expectedAddress_ = normalized;
             return true;
         }
-        return fail("unexpected Bluetooth event");
+        return true;
     }
 
+    void rememberBaseline(const std::vector<NodeIdentity>& nodes) {
+        baseline_.clear();
+        for (size_t i = 0; i < nodes.size(); ++i) baseline_.push_back(nodes[i].path);
+    }
+    bool heldAlready(const std::string& path) const {
+        for (size_t i = 0; i < baseline_.size(); ++i) if (baseline_[i] == path) return true;
+        return false;
+    }
+    // True when a node is up that this lease did not already find held, Android Auto's included.
+    bool extraNodes(const std::vector<NodeIdentity>& nodes) const {
+        for (size_t i = 0; i < nodes.size(); ++i) if (!heldAlready(nodes[i].path)) return true;
+        return false;
+    }
     bool observeNodes(const std::vector<NodeIdentity>& nodes, uint64_t nowMs) {
         if (state_ != Waiting) return state_ == CandidateReady;
-        if (nowMs > deadlineMs_) return fail("no unique service link appeared before timeout");
-        if (nodes.size() > 1) return fail("multiple SPP nodes appeared during the debug lease");
-        if (complete_ && nowMs > completeAtMs_ + kCompleteNodeWindowMs)
-            return fail("no unique SPP node appeared within 3 seconds of service completion");
-        if (nodes.empty()) return true;
-        if (!complete_) return fail("SPP node appeared without a completed matching service request");
+        std::vector<NodeIdentity> fresh;
+        for (size_t i = 0; i < nodes.size(); ++i) if (!heldAlready(nodes[i].path)) fresh.push_back(nodes[i]);
+        // A request that never grew a new node stayed on a link another program already holds.
+        if (complete_ && fresh.empty() && nowMs > completeAtMs_ + kCompleteNodeWindowMs) {
+            complete_ = false; haveRequest_ = false; return true;
+        }
+        if (fresh.size() != 1 || !complete_) return true;
         if (candidateTaken_) return fail("SPP node changed after candidate handoff");
-        candidate_ = Candidate(nodes[0], candidateAddress_);
+        candidate_ = Candidate(fresh[0], candidateAddress_);
         state_ = CandidateReady;
         return true;
     }
@@ -146,8 +163,9 @@ public:
     }
 
     bool timeout(uint64_t nowMs) {
-        if ((state_ == Registering || state_ == Waiting) && nowMs > deadlineMs_)
-            return fail(state_ == Registering ? "registration timed out" : "service link timed out");
+        // Waiting out a phone-opened node is not fatal: Android Auto may hold that node for the
+        // whole lease, and the car-dialled node is a different path.
+        if (state_ == Registering && nowMs > deadlineMs_) return fail("registration timed out");
         return state_ != Failed;
     }
 
@@ -169,6 +187,7 @@ private:
     uint64_t requestAtMs_;
     std::string expectedAddress_, requestAddress_, candidateAddress_, error_;
     Candidate candidate_;
+    std::vector<std::string> baseline_;
 };
 
 } // namespace npm_companion

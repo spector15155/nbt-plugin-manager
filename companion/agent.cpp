@@ -68,7 +68,6 @@ public:
     }
     std::string commit(const npmcompanion::OfferData& offer,const std::string& archive){
         npm::need(!stopped && npmcompanion::nowMs()<expires,"BT010","Temporary lease expired");
-        npm::need(npmcompanion::processes("nbt-aad").empty(),"BT010","Stop Android Auto before Bluetooth debugging");
         npm::need(npm::deviceFingerprint(layout)==fp,"BT010","HU firmware changed");
         npm::need(offer.kind=="store","BT007","Unsupported installation adapter");
         return npmcompanion::commitStore(offer,archive);
@@ -79,9 +78,7 @@ bool readExact(nbt_companion::TlsStream& stream,void* buffer,unsigned length,uin
     unsigned done=0;uint64_t packetDeadline=idle?expiry:std::min(expiry,npmcompanion::nowMs()+20000);
     while(done<length && !stopped && npmcompanion::nowMs()<packetDeadline){
         int n=stream.Read((char*)buffer+done,int(std::min(16384U,length-done)),1000);
-        if(n==nbt_companion::TlsStream::Timeout){
-            npm::need(npmcompanion::processes("nbt-aad").empty(),"BT010","Android Auto started during standalone lease");continue;
-        }
+        if(n==nbt_companion::TlsStream::Timeout)continue;
         if(n<=0)return false;if(!done && idle)packetDeadline=std::min(expiry,npmcompanion::nowMs()+20000);done+=unsigned(n);
     }
     return done==length;
@@ -92,7 +89,6 @@ bool writeExact(nbt_companion::TlsStream& stream,const std::string& data){
 int serve(const std::string& session,const std::string& pin,unsigned ttl){
     npm::Layout layout;npmcompanion::LeaseLock lease(layout.settingsRoot);std::string fp=npm::deviceFingerprint(layout);npm::need(npmApprovedHmiProfile(fp),"BT010","Unreviewed HU firmware");
     npm::need(npm::sha("/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8")=="adec5e17c4f4f4826de2eeee2aa2f3c5bf27de7e8edc3e107b79fa2ca6a88c10","BT010","Unreviewed DSI library");
-    npm::need(npmcompanion::processes("nbt-aad").empty(),"BT010","Stop Android Auto before starting the temporary agent");
     std::string client=ramRead(prefix+"-client.pem",32768),certificate,key,error;
     npm::need(nbt_companion::CreateServerIdentity(certificate,key,error),"BT010","Cannot create secure identity: "+error);
     ramText(prefix+"-server.pem",certificate);
@@ -102,14 +98,13 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl){
     npm::need(gap.start(guard),"BT010",gap.lastError());uint64_t expires=npmcompanion::nowMs()+ttl*1000ULL,readyDeadline=npmcompanion::nowMs()+15000;
     while(!gap.registered() && !stopped && npmcompanion::nowMs()<readyDeadline){npm::need(gap.state()!=npm_companion::Failed,"BT010",gap.lastError());usleep(100000);}
     npm::need(gap.registered() && !stopped,"BT010","Bluetooth service registration did not complete");
-    publish(session,ttl,"waiting","Temporary standalone Bluetooth; Android Auto must stay stopped",false);
+    publish(session,ttl,"waiting","Android Auto may stay connected; the car dials the phone when the serial link is held",false);
     Backend runtime(fp,expires);npmcompanion::Inbox inbox(layout,session);npm_companion::Candidate candidate;
     unsigned connections=0;
     while(!stopped && npmcompanion::nowMs()<expires && connections<8){
       bool found=false;
       while(!stopped && npmcompanion::nowMs()<expires){
-        npm::need(npmcompanion::processes("nbt-aad").empty(),"BT010","Android Auto started; stopping standalone agent");
-        if(gap.nextCandidate(candidate,1000)){found=true;break;}
+        if(gap.nextCandidate(candidate,200) || gap.pollCarLink(candidate)){found=true;break;}
         npm::need(gap.state()!=npm_companion::Failed,"BT010",gap.lastError());
       }
       if(!found || stopped)break;
@@ -128,7 +123,6 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl){
                 std::string h(npmcompanion::HeaderSize,'\0');if(!readExact(stream,&h[0],unsigned(h.size()),expires,true))break;
                 npmcompanion::Frame frame=npmcompanion::header(h);unsigned length=npmcompanion::be32((const unsigned char*)h.data()+16);frame.data.resize(length);
                 if(length && !readExact(stream,&frame.data[0],length,expires))break;
-                npm::need(npmcompanion::processes("nbt-aad").empty(),"BT010","Android Auto started; Bluetooth operations stopped");
                 if(!writeExact(stream,npmcompanion::encode(protocol.dispatch(frame))))break;
             }
         }else fprintf(stderr,"companion TLS refused: %.300s\n",stream.LastError().c_str());
@@ -136,18 +130,19 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl){
         stream.Close();npm::need(close(fd)==0,"BT010","Bluetooth stream close unconfirmed");
         if(!authenticated || stopped || npmcompanion::nowMs()>=expires)break;
       }
-      // A disconnected link is never reused. Reconnect is allowed only after
-      // every shared node disappears and only for the original phone address.
-      uint64_t clearDeadline=std::min(expires,npmcompanion::nowMs()+5000);bool clear=false;
-      while(!stopped && npmcompanion::nowMs()<clearDeadline){
-        clear=true;for(unsigned i=0;i<8;++i){std::ostringstream path;path<<"/dev/btspp"<<i;struct stat s;
-            if(lstat(path.str().c_str(),&s)==0)clear=false;else npm::need(errno==ENOENT,"BT010","Cannot inspect disconnected Bluetooth node");}
-        if(clear)break;usleep(100000);
+      // A car-opened node is separate from the link Android Auto holds. A phone-opened node
+      // is reused only after that new node is gone.
+      if(candidate.node.path=="/dev/nbtstore"){
+        gap.releaseCarLink();
+        publish(session,unsigned((expires-npmcompanion::nowMs())/1000),"waiting","Car link closed; Android Auto may stay connected",true);
+      }else{
+        uint64_t clearDeadline=std::min(expires,npmcompanion::nowMs()+5000);bool clear=false;
+        while(!stopped && npmcompanion::nowMs()<clearDeadline){clear=gap.settledNodes();if(clear)break;usleep(100000);}
+        npm::need(clear,"BT010","Bluetooth node remained after disconnect; no reconnect attempted");
+        npm_companion::RearmGuard again;again.nbtAadAbsent=true;again.previousStreamClosed=true;again.expectedPhoneAddress=candidate.address;
+        npm::need(gap.rearm(again),"BT010",gap.lastError());
+        publish(session,unsigned((expires-npmcompanion::nowMs())/1000),"waiting","Reconnect the same enrolled phone within 30 seconds",true);
       }
-      npm::need(clear,"BT010","Bluetooth node remained after disconnect; no reconnect attempted");
-      npm_companion::RearmGuard again;again.nbtAadAbsent=npmcompanion::processes("nbt-aad").empty();again.previousStreamClosed=true;again.expectedPhoneAddress=candidate.address;
-      npm::need(gap.rearm(again),"BT010",gap.lastError());
-      publish(session,unsigned((expires-npmcompanion::nowMs())/1000),"waiting","Reconnect the same enrolled phone within 30 seconds",true);
     }
     gap.stop();publish(session,0,"stopped","Debug agent stopped; no autostart",true);return 0;
 }
