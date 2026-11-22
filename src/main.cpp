@@ -6,14 +6,14 @@
 #include "ui_catalog.hpp"
 #ifdef __QNX__
 #include "qnx_process.hpp"
-static void annotateRunning(uicatalog::Catalog& catalog,unsigned pid){
-    QnxProcess process(pid);
-    std::vector<modules::Segment> maps=process.maps();
+static void annotateRunning(npm::uicatalog::Catalog& catalog,unsigned pid){
+    npm::QnxProcess process(pid);
+    std::vector<npm::modules::Segment> maps=process.maps();
     std::string names;unsigned unresolved=0;
     for(size_t i=0;i<maps.size();++i){if(!maps[i].elf)continue;std::string path;
         if(!process.name(maps[i].address,path)){++unresolved;continue;}names+="\n"+path;}
     if(unresolved)return;
-    for(size_t i=0;i<catalog.rows.size();++i){uicatalog::Row& row=catalog.rows[i];if(row.enabled>1)continue;
+    for(size_t i=0;i<catalog.rows.size();++i){npm::uicatalog::Row& row=catalog.rows[i];if(row.enabled>1)continue;
         bool loaded=names.find("/"+row.id+"/")!=std::string::npos || names.find("lib"+row.id+".so")!=std::string::npos;
         row.enabled=loaded?1:0;}
 }

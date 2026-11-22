@@ -13,7 +13,7 @@ resources:
 	python3 tools/resources.py
 build/lab/nbtpm: src/main.cpp src/manual_discovery.cpp src/manual_protocol.hpp src/engine.hpp src/package.hpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp src/operation_lock.hpp src/ui_catalog.hpp
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_PLUGIN_CONTROL -Dmain=discoveryMain -c -o build/lab/plugin_control.o src/manual_discovery.cpp -lang-c++
-	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -DNBTPM_PLUGIN_CONTROL -o $@ src/main.cpp build/lab/plugin_control.o -lcrypto -lsocket -lpthread -lang-c++
+	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -DNBTPM_PLUGIN_CONTROL -o $@ src/main.cpp build/lab/plugin_control.o -lcrypto -lsocket -lang-c++
 build/lab/nbtpm-boot-guard: src/boot_guard.cpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp src/operation_lock.hpp hmi/approved_profiles.hpp tools/check_guard_binary.py Makefile
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -static -o $@ src/boot_guard.cpp -lcrypto -lang-c++
 	python tools/check_guard_binary.py $@
@@ -26,7 +26,7 @@ ui-preview: build/ui-preview/nbtpm build/ui-preview/NpmManager/libNpmManager.so
 build/ui-preview/nbtpm: src/main.cpp src/manual_discovery.cpp src/manual_protocol.hpp src/ui_catalog.hpp src/engine.hpp src/package.hpp src/fs.hpp src/settings.hpp src/writable.hpp src/volume.hpp src/operation_lock.hpp Makefile
 	python -c "from pathlib import Path;Path('build/ui-preview/NpmManager').mkdir(parents=True,exist_ok=True)"
 	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_PLUGIN_CONTROL -Dmain=discoveryMain -c -o build/ui-preview/plugin_control.o src/manual_discovery.cpp -lang-c++
-	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -DNBTPM_PLUGIN_CONTROL -o $@ src/main.cpp build/ui-preview/plugin_control.o -lcrypto -lsocket -lpthread -lang-c++
+	$(QCC) -Vgcc_ntoarmv7le_cpp $(CXXFLAGS) -DNBTPM_LAB -DNBTPM_PLUGIN_CONTROL -o $@ src/main.cpp build/ui-preview/plugin_control.o -lcrypto -lsocket -lang-c++
 build/ui-preview/NpmManager/libNpmManager.so: hmi/manager.cpp hmi/reader_spawn.hpp hmi/framework.hpp hmi/start_guard.hpp hmi/approved_profiles.hpp src/engine.hpp src/fs.hpp src/settings.hpp src/ui_catalog.hpp Makefile
 	python -c "from pathlib import Path;Path('build/ui-preview/NpmManager').mkdir(parents=True,exist_ok=True)"
 	$(QCC) -Vgcc_ntoarmv7le_gpp $(CXXFLAGS) -DNBTPM_LAB -fPIC -shared -Wl,-soname,libNpmManager.so -Wl,--allow-shlib-undefined -o $@ hmi/manager.cpp -lcrypto -lang-c++
