@@ -5,7 +5,8 @@
 #include <stddef.h>
 #include <vector>
 namespace npm { namespace manual {
-// HMIControl/PluginLoad in the reviewed HMI. No arbitrary plugin or location input.
+// HMIControl/PluginLoad in the reviewed HMI. The store start path stays NpmManager at
+// location 0. A catalog toggle may name another third-party plugin at that same location.
 enum { FBlock = 0xcf, Load = 0xc32, LoadHandle = 0x4e50, Unload = 0xc33, UnloadHandle = 0x4e55, VersionFunction = 0xc04, VersionGet = 1,
       VersionStatus = 0xc, VersionError = 0xf, StartResultAck = 6, ResultAck = 13, MaxRegistry = 1024 };
 inline uint16_t le16(const uint8_t* p) { return uint16_t(p[0] | (uint16_t(p[1]) << 8)); }
@@ -67,14 +68,18 @@ inline bool attributePayload(const uint8_t* raw, uint32_t capacity, uint32_t use
         used > 4 + 4*MaxRegistry || capacity > 8192) return false;
     p=raw;n=used;return true;
 }
-inline std::vector<uint8_t> loadPayload(uint16_t handle) {
-    static const char name[] = "NpmManager";
+inline std::vector<uint8_t> pluginPayload(uint16_t handle, const char* name, uint8_t location) {
+    size_t length=0;while(name && name[length])++length;
     std::vector<uint8_t> p;
+    if(!name || !length || length>40)return p;
+    for(size_t i=0;i<length;++i){unsigned char c=(unsigned char)name[i];
+        if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')))return p;}
     p.push_back(uint8_t(handle >> 8)); p.push_back(uint8_t(handle));
     p.push_back(2); // Tagged UTF-8, NUL terminated.
-    p.insert(p.end(), name, name + sizeof(name)); p.push_back(0); // RO location.
+    p.insert(p.end(), name, name + length); p.push_back(0); p.push_back(location);
     return p;
 }
+inline std::vector<uint8_t> loadPayload(uint16_t handle) { return pluginPayload(handle, "NpmManager", 0); }
 struct Target {
     uint16_t address; uint8_t instance;
     Target(uint16_t a = 0, uint8_t i = 0): address(a), instance(i) {}
@@ -114,25 +119,26 @@ inline VersionView versionStatus(const IncomingStream& view,const uint8_t* raw,c
 }
 // One PluginLoad StartResultAck for the fixed name NpmManager at the RO location.
 // The handle is fixed so the ResultAck can be told apart from other traffic.
-inline std::vector<uint8_t> loadQuery(uint32_t client,uint16_t destination,uint16_t source,uint8_t instance){
-    std::vector<uint8_t> body=loadPayload(LoadHandle);
+inline std::vector<uint8_t> pluginQuery(uint32_t client,uint16_t destination,uint16_t source,uint8_t instance,const char* name,bool unload){
+    std::vector<uint8_t> body=pluginPayload(unload?UnloadHandle:LoadHandle,name,0);
     std::vector<uint8_t> p;
     if(client==0xffffffffU || !destination || destination==0xffff || !source || source==0xffff || instance==255 || body.empty())return p;
     append32(p,client);
     append32(p,0);append32(p,1);append32(p,0);
     append16(p,destination);append16(p,source);
     p.push_back(uint8_t(FBlock));p.push_back(instance);
-    append16(p,uint16_t(Load));
+    append16(p,uint16_t(unload?Unload:Load));
     p.push_back(uint8_t(StartResultAck));p.push_back(0);p.push_back(0);p.push_back(0);
     append32(p,0);append32(p,uint32_t(body.size()));
     p.insert(p.end(),body.begin(),body.end());
     return p;
 }
+inline std::vector<uint8_t> loadQuery(uint32_t client,uint16_t destination,uint16_t source,uint8_t instance){
+    return pluginQuery(client,destination,source,instance,"NpmManager",false);
+}
 enum LoadView { LoadUnrelated, LoadAccepted, LoadRefused, LoadErrorSeen, LoadUnexpected };
 inline std::vector<uint8_t> unloadQuery(uint32_t client,uint16_t destination,uint16_t source,uint8_t instance){
-    std::vector<uint8_t> p=loadQuery(client,destination,source,instance);
-    if(!p.empty()){p[22]=uint8_t(Unload);p[23]=uint8_t(Unload>>8);p[36]=uint8_t(UnloadHandle>>8);p[37]=uint8_t(UnloadHandle);}
-    return p;
+    return pluginQuery(client,destination,source,instance,"NpmManager",true);
 }
 inline LoadView pluginStatus(const IncomingStream& view,const uint8_t* raw,const Target& target,uint16_t our,unsigned function,unsigned handle){
     if(view.id!=0x80000001U || view.type!=0x200 || view.error || view.cursor ||

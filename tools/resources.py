@@ -17,10 +17,11 @@ def generate(out):
     root=E.Element('pluginApps')
     app=E.SubElement(root,'pluginApp',applicationType='Custom',applicationWeight='190',entryButtonFocusID='32754',insertAfterFocusID='2270',insertStateID='20',text='NBT Store')
     E.SubElement(app,'entryButton',action='5',id='1',model='3',imageModel='4',previewModel='13')
-    actions=E.SubElement(app,'actions');E.SubElement(actions,'hmiAction',id='5',target='10');E.SubElement(actions,'hmiAction',id='8',target='10')
+    actions=E.SubElement(app,'actions');E.SubElement(actions,'hmiAction',id='5',target='10')
     models=E.SubElement(app,'models');E.SubElement(models,'textIdModel',id='3',textId='1');E.SubElement(models,'imageIdModel',id='4',imageId='55001')
     E.SubElement(models,'raPreviewModel',id='13',modelType='StatePreview',previewState='10')
-    for model,text in ((5,2),(6,3),(7,4),(8,5),(9,6)):E.SubElement(models,'textIdModel',id=str(model),textId=str(text))
+    # No on-screen Back on plugin details: iDrive controller / parentId handles return.
+    for model,text in ((5,2),(6,3),(7,7),(8,5),(9,6)):E.SubElement(models,'textIdModel',id=str(model),textId=str(text))
     E.SubElement(models,'raDataModel',id='11')
     events=E.SubElement(app,'events');E.SubElement(events,'focusEvent',id='50',target='14')
     states=E.SubElement(app,'hmiStates');home=E.SubElement(states,'hmiState',id='10',text='Installed plugins',textModel='3')
@@ -38,14 +39,15 @@ def generate(out):
     for component,model in ((70,41),(71,42),(74,45),(75,46)):E.SubElement(detail,'label',id=str(component),model=str(model))
     for action,component,model,text_model,text in ((130,72,43,5,'Enabled'),(131,73,44,6,'Autostart')):
         E.SubElement(actions,'raAction',id=str(action));checkbox=E.SubElement(detail,'checkbox',id=str(component),action=str(action),model=str(model),textModel=str(text_model),text=text);properties(checkbox,p1=False)
-    E.SubElement(detail,'button',id='76',action='8',model='7',text='Back')
+    E.SubElement(actions,'raAction',id='132')
+    adopt=E.SubElement(detail,'button',id='77',action='132',model='7',text='Adopt');properties(adopt,p1=False,p3=False)
     E.indent(root);(out/'NpmManager.xml').write_bytes(E.tostring(root,encoding='utf-8',xml_declaration=True))
     (out/'NpmManager.manifest').write_text('''<?xml version="1.0" encoding="utf-8"?>
 <plugin><name>NpmManager</name><type>App</type><file>{pluginDir}/NpmManager</file>
 <config><autoStart>no</autoStart><dependencies><pluginAppConnector><type>Etch</type><id>210</id><asyncCallbacks>yes</asyncCallbacks></pluginAppConnector></dependencies>
 <parameters><DescFile>{pluginDir}/NpmManager.xml</DescFile><TextDBFile>{pluginDir}/NpmManager_ALL_Texts.zip</TextDBFile><ImageDBFile>{pluginDir}/NpmManager_ALL_Images.zip</ImageDBFile></parameters></config></plugin>
 ''',encoding='utf-8')
-    groups=(('Texts',{lang+'.txt':('100000='+lang+'\n1=NBT Store\n2=Enabled\n3=Autostart\n4=Back\n5=Previous page\n6=Next page\n').encode() for lang in ('en-UK','en-US','de','es-ES','es-US','fr-FR','fr-CA','it','pt','ru')}),
+    groups=(('Texts',{lang+'.txt':('100000='+lang+'\n1=NBT Store\n2=Enabled\n3=Autostart\n5=Previous page\n6=Next page\n7=Adopt\n').encode() for lang in ('en-UK','en-US','de','es-ES','es-US','fr-FR','fr-CA','it','pt','ru')}),
             ('Images',{str(id)+'.png':(ROOT/'assets/ui'/f'{name}.png').read_bytes() for id,name in IMAGES.items()}))
     for suffix,files in groups:
         with zipfile.ZipFile(out/f'NpmManager_ALL_{suffix}.zip','w') as z:

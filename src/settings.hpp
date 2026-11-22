@@ -76,6 +76,7 @@ public:
         else { pinned = result; aliasIdentity = alias; volumeIdentity = volume; ready = true; }
         return pinned;
     }
+    std::string prefix() const { return root; }
     std::string file(const std::string& name) const {
         need(token(name), "PM025", "Invalid settings filename");
         std::string result = base() + "/" + name;

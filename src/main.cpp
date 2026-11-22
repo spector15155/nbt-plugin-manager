@@ -4,6 +4,20 @@
 #include "volume.hpp"
 #include "operation_lock.hpp"
 #include "ui_catalog.hpp"
+#ifdef __QNX__
+#include "qnx_process.hpp"
+static void annotateRunning(uicatalog::Catalog& catalog,unsigned pid){
+    QnxProcess process(pid);
+    std::vector<modules::Segment> maps=process.maps();
+    std::string names;unsigned unresolved=0;
+    for(size_t i=0;i<maps.size();++i){if(!maps[i].elf)continue;std::string path;
+        if(!process.name(maps[i].address,path)){++unresolved;continue;}names+="\n"+path;}
+    if(unresolved)return;
+    for(size_t i=0;i<catalog.rows.size();++i){uicatalog::Row& row=catalog.rows[i];if(row.enabled>1)continue;
+        bool loaded=names.find("/"+row.id+"/")!=std::string::npos || names.find("lib"+row.id+".so")!=std::string::npos;
+        row.enabled=loaded?1:0;}
+}
+#endif
 #if !defined(NBTPM_HOST) && !defined(NBTPM_LAB)
 #error The mutating manager is lab-only. Build nbtpm-inspect for diagnostics.
 #endif
@@ -16,6 +30,9 @@
 extern char** environ;
 using namespace npm;
 static Layout layout;
+#if defined(NBTPM_PLUGIN_CONTROL)
+extern int discoveryMain(int argc, char** argv);
+#endif
 static std::string ram() { return layout.root + "/dev/shmem/nbtpm"; }
 static std::string statusFile() { return layout.settingsRoot.file("status"); }
 static bool processAlive(int pid) { return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM); }
@@ -120,7 +137,23 @@ static void ui(const std::string& action, const std::string& parameter,const std
              "PM028","Invalid inventory session");
         int current=atoi(parameter.c_str());need(current>0 && current==getppid(),"PM028","Inventory must be requested by the calling HMI process");
         need(uicatalog::requestId(request),"PM028","Invalid inventory request");
-        atomicText(layout.settingsRoot.file("ui-catalog"),uicatalog::encode(uicatalog::collect(layout),(unsigned)current,request));return;
+        uicatalog::Catalog listed=uicatalog::collect(layout);
+#ifdef __QNX__
+        try{annotateRunning(listed,(unsigned)current);}catch(...){}
+#endif
+        atomicText(layout.settingsRoot.file("ui-catalog"),uicatalog::encode(listed,(unsigned)current,request));return;
+    }
+    if(action=="plugin-load" || action=="plugin-unload"){
+        need(!parameter.empty() && parameter.size()<=10 && parameter.find_first_not_of("0123456789")==std::string::npos,"PM028","Invalid HMI session");
+        int current=atoi(parameter.c_str());need(current>0 && current==getppid(),"PM028","PluginLoad must be requested by the calling HMI process");
+        uicatalog::Row row;row.id=request;row.source=0;row.enabled=0;row.kind=0;
+        uicatalog::requireLoadTarget(layout,row);
+#if defined(NBTPM_PLUGIN_CONTROL)
+        char* args[]={(char*)"nbtpm",(char*)(action=="plugin-unload"?"plugin-unload":"plugin-load"),(char*)request.c_str(),0};
+        discoveryMain(3,args);throw Error("PM028","PluginLoad did not finish");
+#else
+        throw Error("PM028","PluginLoad helper is not linked into this build");
+#endif
     }
     if (action == "init") {
         need(!parameter.empty() && parameter.size() <= 10 && parameter.find_first_not_of("0123456789") == std::string::npos,

@@ -2,6 +2,12 @@
 #ifndef NBTPM_UI_CATALOG_HPP
 #define NBTPM_UI_CATALOG_HPP
 #include "engine.hpp"
+#ifdef __QNX__
+#include <spawn.h>
+#include <sys/statvfs.h>
+#include <sys/wait.h>
+extern char** environ;
+#endif
 namespace npm { namespace uicatalog {
 enum { MaxRows=32, MaxFrame=16384 };
 struct Row {
@@ -15,7 +21,18 @@ inline bool thirdPartyId(const std::string& id) {
         (id.size()>3 && id.substr(0,3)=="Npm" && id.substr(0,10)!="NpmManager" &&
          id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")==std::string::npos));
 }
-inline bool visible(const Row& row){return (row.source==0 || row.source==2) && thirdPartyId(row.id) && (row.kind==0 || row.kind==3);}
+inline bool visible(const Row& row){return (row.source==0 || row.source==2) && thirdPartyId(row.id) && (row.kind==0 || row.kind==3 || row.kind==4);}
+inline std::string adoptFileName(const std::string& id){need(thirdPartyId(id),"PM028","Unsafe plugin id");return std::string("adopted-")+id;}
+inline bool adopted(const SettingsRoot& settings,const std::string& id){
+    std::string path=settings.file(adoptFileName(id));if(!exists(path))return false;
+    std::istringstream in(read(path,128));std::string magic,got,extra;
+    return bool(in>>magic>>got) && magic=="NBTPM-ADOPT-1" && got==id && !(in>>extra);
+}
+inline void adoptExisting(SettingsRoot& settings,Row& row){
+    need(row.kind==0 && visible(row),"PM028","Only an unmanaged plugin can be adopted");
+    atomicText(settings.file(adoptFileName(row.id)),"NBTPM-ADOPT-1\n"+row.id+"\n");
+    row.kind=4;
+}
 // Display only. No XML entities, scripts, image paths or native plugin code are evaluated.
 inline unsigned startup(const std::string& xml) {
     if(xml.find("<!")!=std::string::npos)return 2;
@@ -28,7 +45,84 @@ inline unsigned startup(const std::string& xml) {
     value=value.substr(first,last-first+1);
     return value=="yes"?1:value=="no"?0:2;
 }
+inline std::string pluginRoot(unsigned source){
+    need(source==0 || source==2,"PM028","Plugin root is not configurable");
+    return source==0?"/fs/sda0/opt/hmi/ID5/data/ro/Plugins":"/fs/sda1/opt/hmi/data/ID5/Plugins";
+}
+inline std::string liveManifest(const Layout& layout,unsigned source,const std::string& id){
+    need(thirdPartyId(id),"PM028","Unsafe plugin id");
+    return layout.root+pluginRoot(source)+"/"+id+"/"+id+".manifest";
+}
+inline std::string parkedManifest(const Layout& layout,unsigned source,const std::string& id){
+    need(thirdPartyId(id),"PM028","Unsafe plugin id");
+    if(source==0) return layout.state+"/disabled/"+id+".manifest";
+    // Stay on the plugin volume. /var is a different filesystem, so rename would fail.
+    return layout.root+pluginRoot(source)+"/"+id+"/"+id+".manifest.disabled";
+}
+inline void remountApplication(const Layout& layout,bool rw){
+#ifdef __QNX__
+    char* args[]={(char*)"/bin/mount",rw?(char*)"-uw":(char*)"-ur",(char*)"/fs/sda0",0};
+    pid_t child;need(posix_spawn(&child,args[0],0,0,args,environ)==0,"PM028","Cannot remount application volume");
+    int result=0;pid_t got;do{got=waitpid(child,&result,0);}while(got<0 && errno==EINTR);
+    need(got==child && WIFEXITED(result),"PM028","Remount completion unknown");
+    struct statvfs flags;need(statvfs((layout.root+"/fs/sda0").c_str(),&flags)==0,"PM028","Cannot inspect remount");
+    need(bool(flags.f_flag&ST_RDONLY)==!rw,"PM028","Application volume did not change mode");
+#else
+    (void)layout;(void)rw;
+#endif
+}
+struct AppWrite {
+    const Layout& layout; bool armed;
+    explicit AppWrite(const Layout& l,bool needed):layout(l),armed(false){if(needed){remountApplication(layout,true);armed=true;}}
+    ~AppWrite(){if(armed){try{remountApplication(layout,false);}catch(...){}}}
+    void release(){if(armed){remountApplication(layout,false);armed=false;}}
+};
+inline std::string rewriteAutostart(const std::string& xml,bool on){
+    need(startup(xml)<2,"PM028","Autostart value is ambiguous");
+    const std::string open="<autoStart>",close="</autoStart>";
+    size_t at=xml.find(open),end=xml.find(close,at);
+    need(at!=std::string::npos && end!=std::string::npos,"PM028","Autostart tag missing");
+    std::string next=xml.substr(0,at)+open+(on?"yes":"no")+close+xml.substr(end+close.size());
+    need(startup(next)==(on?1u:0u),"PM028","Autostart rewrite failed");
+    return next;
+}
+inline void writeManifest(const std::string& path,const std::string& data,mode_t mode,uid_t uid,gid_t gid){
+    std::string temp=path+".nbtpm-new";
+    if(exists(temp)) need(unlink(temp.c_str())==0,"PM028","Cannot clear manifest scratch file");
+    bool published=false;
+    try{
+        writeNew(temp,data,0600,uid,gid);
+        int fd=open(temp.c_str(),O_RDONLY);need(fd>=0,"PM028","Cannot reopen manifest scratch file");
+        bool meta=setMetadata(fd,mode,uid,gid);close(fd);
+        need(meta,"PM028","Cannot restore manifest permissions");
+        need(fileRename(temp,path)==0,"PM028","Cannot publish plugin manifest");
+        published=true;
+    }catch(...){if(!published)unlink(temp.c_str());throw;}
+}
+inline void setAutostart(Layout& layout,Row& row,bool on){
+    need(visible(row) && row.autostart<2,"PM028","Autostart cannot be changed");
+    std::string live=liveManifest(layout,row.source,row.id),parked=parkedManifest(layout,row.source,row.id);
+    bool liveNow=exists(live);std::string path=liveNow?live:parked;
+    need(exists(path),"PM028","Plugin manifest is missing");
+    struct stat was=regular(path,16384);
+    std::string next=rewriteAutostart(read(path,16384),on);
+    if(startup(read(path,16384))==(on?1u:0u) && next==read(path,16384)){row.autostart=on?1:0;return;}
+    AppWrite volume(layout,row.source==0);
+    writeManifest(path,next,was.st_mode&07777,was.st_uid,was.st_gid);
+    row.autostart=startup(read(path,16384));row.enabled=liveNow?1:0;
+    need(row.autostart==(on?1u:0u),"PM028","Autostart did not stick");
+    volume.release();
+}
+// Files stay where they are. The HMI request is PluginLoad or PluginUnload for this id at the RO location.
+inline void requireLoadTarget(const Layout& layout,const Row& row){
+    need(visible(row) && row.enabled<2,"PM028","Enabled state cannot be changed");
+    need(row.source==0,"PM028","PluginLoad uses the RO plugin location");
+    std::string live=liveManifest(layout,row.source,row.id);
+    need(exists(live),"PM028","Plugin manifest is missing");
+    path(live);regular(live,16384);
+}
 inline Catalog collect(const Layout& layout) {
+    bool settingsReady=false;try{layout.settings();settingsReady=true;}catch(const std::exception&){}
     const char* roots[]={"/fs/sda0/opt/hmi/ID5/data/ro/Plugins","/fs/sda0/opt/hmi/ID5/data/ro/PluginsCoded",
         "/fs/sda1/opt/hmi/data/ID5/Plugins","/fs/sda1/opt/hmi/data/ID5/PluginsCoded"};
     Catalog out;
@@ -52,6 +146,8 @@ inline Catalog collect(const Layout& layout) {
                         if(!r.enabled && !live){manifest=layout.state+"/disabled/"+id+".manifest";row.enabled=0;}
                     }catch(const std::exception&){row.kind=0;row.version="unknown";}
                 }
+                if(row.kind==0 && settingsReady){try{if(adopted(layout.settingsRoot,id))row.kind=4;}catch(const std::exception&){}}
+                if(!live){std::string parked=parkedManifest(layout,source,id);if(exists(parked)){manifest=parked;row.enabled=0;}}
                 if(!exists(manifest)){++out.omitted;continue;}
                 path(manifest);regular(manifest,16384);
                 row.autostart=startup(read(manifest,16384));
@@ -91,10 +187,10 @@ inline Catalog decode(const std::string& raw,unsigned session,const std::string&
 inline const char* name(const Row& r){return r.id=="NbtAad"?"Android Auto":r.id.c_str();}
 inline unsigned icon(const Row& r){return r.id=="NbtAad"?55002:55003;}
 inline std::string summary(const Row& r){
-    return std::string(r.kind==3?"Managed plugin":"Not managed")+
+    return std::string(r.kind==4?"Adopted":r.kind==3?"Managed plugin":"Not managed")+
         " | "+(r.enabled==1?"Enabled":r.enabled==0?"Disabled":"State unknown")+" | Version: "+r.version;
 }
-inline const char* note(const Row& r){return r.autostart==2?"Autostart state unavailable. Settings are locked.":
-    r.kind==0?"Management requires a supported adapter and explicit adoption.":"Startup verification and settings controls are not available in this UI build.";}
+inline const char* note(const Row& r){return r.enabled==2||r.autostart==2?"This setting cannot be read, so it stays locked.":
+    "Enabled sends PluginLoad or PluginUnload. Plugin files stay in place.";}
 } }
 #endif

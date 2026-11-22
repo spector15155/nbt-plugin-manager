@@ -49,8 +49,11 @@ int main(int argc,char** argv){
     assert(fixture::images[30]==55002 && fixture::images[31]==55003);
     for(unsigned i=0;i<8;++i){rowSlots[i]=i;assert(fixture::properties[(60+i)*100UL+3]==(i<3));}
     bmw::Parcel requested(true);assert(openRow(&rowSlots[0],requested));assert(fixture::event==50);
-    assert(fixture::booleans[43] && fixture::booleans[44]);assert(!fixture::properties[7201] && !fixture::properties[7301]);
+    assert(fixture::booleans[43] && fixture::booleans[44]);assert(fixture::properties[7201] && fixture::properties[7301]);
     assert(openRow(&rowSlots[2],requested));assert(!fixture::properties[7203] && !fixture::properties[7303]);
+    assert(fixture::properties[7701] && fixture::properties[7703]);
+    assert(adopt(0,requested));assert(catalog.rows[2].kind==4);assert(fixture::strings[42]=="Adopted");assert(!fixture::properties[7701]);
+    assert(npm::read(settings.file("adopted-NpmUnknown"),128).find("NBTPM-ADOPT-1")==0);assert(!adopt(0,requested));
     const char* hidden[]={"NpmManager","NpmManagerPreview","ActiveSeating","SecurityMenu"};
     for(unsigned i=0;i<4;++i){npm::uicatalog::Catalog denied;row.id=hidden[i];denied.rows.push_back(row);bool blocked=false;try{render(denied);}catch(const npm::Error&){blocked=true;}assert(blocked);}
     data.rows.clear();for(unsigned i=0;i<32;++i){row.id="NpmDemo";data.rows.push_back(row);}render(data);
@@ -70,7 +73,7 @@ int main(int argc,char** argv){
 }
 '''
 class HmiUiTests(unittest.TestCase):
- def test_inventory_rendering_keeps_settings_locked_and_hides_unused_rows(self):
+ def test_inventory_rendering_unlocks_known_settings_and_hides_unused_rows(self):
     with tempfile.TemporaryDirectory() as temp:
         source=Path(temp)/'renderer.cpp';source.write_text(DRIVER);binary=Path(temp)/'renderer'
         root=Path(temp)/'fixture';(root/'var/opt/nbtpm').mkdir(parents=True,mode=0o700)

@@ -5,6 +5,9 @@
 #if defined(NBTPM_STORE_INSTALL) || defined(NBTPM_STORE_UNLOAD)
 #define NBTPM_REGISTERED_CHECK 1
 #endif
+#if defined(NBTPM_PLUGIN_CONTROL)
+#define NBTPM_LOAD_CHECK 1
+#endif
 #if defined(NBTPM_LOAD_CHECK) || defined(NBTPM_REGISTERED_CHECK)
 #define NBTPM_HAS_OUTPUT 1
 #define NBTPM_VERSION_QUERY 0
@@ -43,6 +46,11 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <sys/utsname.h>
+#if defined(NBTPM_PLUGIN_CONTROL)
+#include "ui_catalog.hpp"
+static bool controlUnload=false;
+static std::string controlName;
+#endif
 
 namespace {
 typedef void (*Ctor)(void*);
@@ -353,7 +361,12 @@ int pluginRequest(bool unloading) {
          !loadSubmitted && destination==unloadSource && source==unloadDestination));
 #endif
     pthread_mutex_unlock(&lock);
+#if defined(NBTPM_PLUGIN_CONTROL)
+    if(unloading!=controlUnload || controlName.empty())return -996;
+    std::vector<uint8_t> p=one?npm::manual::pluginQuery(client,destination,source,instance,controlName.c_str(),unloading):std::vector<uint8_t>();
+#else
     std::vector<uint8_t> p=one?(unloading?npm::manual::unloadQuery(client,destination,source,instance):npm::manual::loadQuery(client,destination,source,instance)):std::vector<uint8_t>();
+#endif
     if(p.empty())return -997;
     uint64_t storage[0x200/8]={0};void* stream=storage;
     char* c=static_cast<char*>(clientObject);
@@ -376,9 +389,15 @@ int pluginRequest(bool unloading) {
             catch(const std::exception& e){fprintf(stderr,"Registered start refused: %.400s\n",e.what());output.destroy(stream);return -996;}
         }
 #else
+#if !defined(NBTPM_PLUGIN_CONTROL)
         if(unloading){output.destroy(stream);return -996;}
 #endif
-        if(!unloading && !checkLoadPermission())rc=-996;
+#endif
+        bool permitted=true;
+#if !defined(NBTPM_PLUGIN_CONTROL)
+        if(!unloading)permitted=checkLoadPermission();
+#endif
+        if(!permitted)rc=-996;
         else {
 #if defined(NBTPM_REGISTERED_CHECK)
             if(!unloading){
@@ -468,7 +487,12 @@ void data(void* self, void* stream) {
         if(again)finish("duplicate_registration");
         stage("info_subscribe");
         api.notify(self,0x80000001U);
-#if defined(NBTPM_REGISTERED_CHECK)
+#if defined(NBTPM_PLUGIN_CONTROL)
+        stage(controlUnload?"unload_request":"load_request");int rc=controlUnload?pluginRequest(true):loadRequest();
+        pthread_mutex_lock(&lock);loadSendRc=rc;pthread_mutex_unlock(&lock);
+        if(rc!=0){releaseClient();finish(rc==-996?"permission_denied":controlUnload?"unload_send_failed":"load_send_failed");}
+        stage(controlUnload?"unload_reply":"load_reply");
+#elif defined(NBTPM_REGISTERED_CHECK)
         stage("unload_request");int rc=unloadRequest();
         pthread_mutex_lock(&lock);unloadSendRc=rc;pthread_mutex_unlock(&lock);
         if(rc!=0){releaseClient();finish(rc==-996?"permission_denied":"unload_send_failed");}
@@ -572,7 +596,11 @@ void data(void* self, void* stream) {
             finish("duplicate_reply");
         }
         const uint8_t* raw=reinterpret_cast<const uint8_t*>(uintptr_t(view.address));
+#if defined(NBTPM_PLUGIN_CONTROL)
+        npm::manual::LoadView verdict=controlUnload?npm::manual::unloadStatus(view,raw,target,ours):npm::manual::loadStatus(view,raw,target,ours);
+#else
         npm::manual::LoadView verdict=npm::manual::loadStatus(view,raw,target,ours);
+#endif
         if(verdict==npm::manual::LoadUnrelated)return;
         fprintf(stderr,"PluginLoad reply: operation=%u payload_hex=",unsigned(raw[20]));
         for(size_t i=32;i<view.used && i<64;++i)fprintf(stderr,"%02x",unsigned(raw[i]));
@@ -654,6 +682,9 @@ int main(int argc, char** argv) {
 #elif defined(NBTPM_REGISTERED_CHECK)
     if(argc!=2 || strcmp(argv[1],"registered-start"))return 1;
     bool permissionOnly=false;
+#elif defined(NBTPM_PLUGIN_CONTROL)
+    if(argc!=3 || (strcmp(argv[1],"plugin-load") && strcmp(argv[1],"plugin-unload")))return 1;
+    bool permissionOnly=false;
 #elif NBTPM_LOAD_QUERY
     if (argc != 2 || (strcmp(argv[1],"load-check") && strcmp(argv[1],"permission-check"))) return 1;
     bool permissionOnly=!strcmp(argv[1],"permission-check");
@@ -665,8 +696,16 @@ int main(int argc, char** argv) {
     if (argc != 2 || strcmp(argv[1],"discover")) return 1;
 #endif
     struct utsname u;
-    if (sizeof(void*) != 4 || getuid() != 0 || uname(&u) || strcmp(u.sysname,"QNX") ||
+    if (sizeof(void*) != 4 ||
+#if !defined(NBTPM_PLUGIN_CONTROL)
+        getuid() != 0 ||
+#endif
+        uname(&u) || strcmp(u.sysname,"QNX") ||
         (strcmp(u.nodename,"hu-omap") && strncmp(u.nodename,"hu-omap.",8))) return 1;
+#if defined(NBTPM_PLUGIN_CONTROL)
+    if(!npm::uicatalog::thirdPartyId(argv[2]))return 1;
+    controlUnload=strcmp(argv[1],"plugin-unload")==0;controlName=argv[2];
+#endif
     setvbuf(stdout,0,_IONBF,0);
     // The timeout covers hashing, dlopen, constructors and any blocking subscription call.
     pthread_t timer;

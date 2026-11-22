@@ -8,6 +8,7 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 DRIVER=r'''
 #include "ui_catalog.hpp"
+#include "manual_protocol.hpp"
 #include <iostream>
 extern "C" void sync(void) throw() {} // Keep real fsync and file locks; avoid WSL global FUSE sync stalls.
 int main(int argc,char**argv){
@@ -16,6 +17,24 @@ int main(int argc,char**argv){
         std::string raw,line;while(std::getline(std::cin,line))raw+=line+"\n";
         npm::uicatalog::Catalog c=npm::uicatalog::decode(raw,123,std::string(32,'b'));std::cout<<c.rows.size();return 0;
     }
+    if(argc==4 || argc==5){
+        npm::Layout l(argv[2]);npm::uicatalog::Row row;row.id=argv[3];row.source=0;row.kind=0;row.enabled=1;row.autostart=1;
+        if(std::string(argv[1])=="disable" || std::string(argv[1])=="disable2" || std::string(argv[1])=="enable"){
+            if(std::string(argv[1])=="disable2")row.source=2;
+            npm::uicatalog::requireLoadTarget(l,row);
+            std::cout<<(std::string(argv[1])=="enable"?"PluginLoad ":"PluginUnload ")<<row.id<<"\n";return 0;}
+        else if(std::string(argv[1])=="autostart" && argc==5)npm::uicatalog::setAutostart(l,row,std::string(argv[4])=="yes");
+        else return 2;
+        std::cout<<row.enabled<<" "<<row.autostart<<"\n";return 0;
+    }
+    if(argc==2 && std::string(argv[1])=="payload"){
+        std::vector<uint8_t> store=npm::manual::loadPayload(0x4e50),named=npm::manual::pluginPayload(0x4e50,"NpmManager",0);
+        std::vector<uint8_t> other=npm::manual::pluginPayload(0x4e50,"NbtAad",0);
+        std::vector<uint8_t> unload=npm::manual::unloadQuery(17,8227,8285,1),load=npm::manual::loadQuery(17,8227,8285,1);
+        std::vector<uint8_t> patched=load;patched[22]=uint8_t(npm::manual::Unload);patched[23]=uint8_t(npm::manual::Unload>>8);patched[36]=uint8_t(npm::manual::UnloadHandle>>8);patched[37]=uint8_t(npm::manual::UnloadHandle);
+        if(store!=named || other==store || unload==load || unload.empty() || load.empty() || patched!=unload)return 3;
+        std::string text(other.begin(),other.end());if(text.find("NbtAad")==std::string::npos)return 4;
+        std::cout<<"payload-ok\n";return 0;}
     npm::Layout l(argv[1]);std::cout<<npm::uicatalog::encode(npm::uicatalog::collect(l),123,std::string(32,'b'));return 0;
  }catch(const std::exception&e){std::cerr<<e.what();return 1;}
 }
@@ -79,6 +98,29 @@ class UiCatalogTests(unittest.TestCase):
     prefix='123 '+'b'*32+' '
     variants=[out.replace(prefix,'124 '+'b'*32+' '),out.replace('b'*32,'c'*32),out.replace(prefix+'1',prefix+'33'),out.replace('END-NBTPM-UI-CATALOG',''),out+'garbage',out.replace(prefix+'1',prefix+'2').replace('END-NBTPM','0 NpmDemo 1 0 0 unknown\nEND-NBTPM'),'X'*16385]
     for raw in variants:self.assertNotEqual(self.decode(raw).returncode,0)
+ def test_enable_requests_plugin_load_without_moving_files(self):
+    path=self.plugin('NpmDemo',auto='yes');library=path.parent/'libNpmDemo.so';library.write_bytes(b'not-a-real-elf')
+    manifest,binary=path.read_bytes(),library.read_bytes()
+    payload=subprocess.run([str(self.binary),'payload'],check=True,capture_output=True,text=True,timeout=10)
+    self.assertEqual(payload.stdout.strip(),'payload-ok')
+    disabled=subprocess.run([str(self.binary),'disable',str(self.root),'NpmDemo'],check=True,capture_output=True,text=True,timeout=10)
+    self.assertEqual(disabled.stdout.strip(),'PluginUnload NpmDemo');self.assertEqual(path.read_bytes(),manifest);self.assertEqual(library.read_bytes(),binary)
+    changed=subprocess.run([str(self.binary),'autostart',str(self.root),'NpmDemo','no'],check=True,capture_output=True,text=True,timeout=10)
+    self.assertEqual(changed.stdout.strip(),'1 0');self.assertTrue(path.exists());self.assertIn('<autoStart>no</autoStart>',path.read_text());self.assertIn('<name>NpmDemo</name>',path.read_text())
+    self.assertEqual(library.read_bytes(),binary)
+    enabled=subprocess.run([str(self.binary),'enable',str(self.root),'NpmDemo'],check=True,capture_output=True,text=True,timeout=10)
+    self.assertEqual(enabled.stdout.strip(),'PluginLoad NpmDemo');self.assertEqual(library.read_bytes(),binary)
+    path.write_text('<plugin><autoStart>yes</autoStart><autoStart>no</autoStart></plugin>')
+    refused=subprocess.run([str(self.binary),'autostart',str(self.root),'NpmDemo','no'],capture_output=True,text=True,timeout=10)
+    self.assertNotEqual(refused.returncode,0);self.assertIn('autoStart>yes</autoStart><autoStart>no',path.read_text())
+    user=self.plugin('NpmUser',2,auto='yes');userBytes=user.read_bytes()
+    moved=subprocess.run([str(self.binary),'disable2',str(self.root),'NpmUser'],capture_output=True,text=True,timeout=10)
+    self.assertNotEqual(moved.returncode,0);self.assertEqual(user.read_bytes(),userBytes)
+ def test_adoption_marks_the_plugin_without_changing_its_files(self):
+    path=self.plugin('NpmDemo',auto='yes');before=path.read_bytes()
+    marker=self.settings/'adopted-NpmDemo';marker.write_text('NBTPM-ADOPT-1\nNpmDemo\n')
+    out=self.collect();self.assertIn('0 NpmDemo 1 1 4 unknown',out);self.assertEqual(path.read_bytes(),before)
+    self.assertEqual(self.decode(out).returncode,0)
  def test_production_browse_is_parent_bound_and_does_not_modify_plugins(self):
     path=self.plugin('NpmDemo',auto='yes');before=path.read_bytes()
     result=subprocess.run([str(self.manager),'--root',str(self.root),'ui','browse',str(os.getpid()),'b'*32],capture_output=True,text=True,timeout=10)

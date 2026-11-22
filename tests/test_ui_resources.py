@@ -34,6 +34,9 @@ class UiResourcesTests(unittest.TestCase):
         self.assertEqual(page.get('parentId'),'10');checks=page.findall('./components/checkbox');self.assertEqual(len(checks),2)
         self.assertEqual([x.get('text') for x in checks],['Enabled','Autostart'])
         for check in checks:self.assertEqual(check.find('./properties/property[@id="1"]').get('value'),'false')
+        adopt=page.find('./components/button[@id="77"]');self.assertEqual(adopt.get('action'),'132');self.assertEqual(adopt.get('text'),'Adopt')
+        self.assertEqual(adopt.find('./properties/property[@id="1"]').get('value'),'false')
+        self.assertEqual(adopt.find('./properties/property[@id="3"]').get('value'),'false')
     self.assertEqual(E.parse(self.out/'NpmManager.manifest').findtext('./config/autoStart'),'no')
  def test_model_and_component_ids_are_unique_and_icons_exist(self):
     for elements in (list(self.xml.find('.//models')),list(self.xml.find('.//actions')),self.xml.findall('.//components/*')):
