@@ -16,7 +16,7 @@ public:
 };
 class Session {
     std::string session;Inbox& inbox;Runtime& runtime;uint32_t previousRequest;
-    static OfferData offer(Reader& in){OfferData o;o.operation=in.text(32);o.digest=in.text(64);o.size=in.number();o.kind=in.text(8);o.app=in.text(40);o.version=in.text(40);o.encode();return o;}
+    static OfferData offer(Reader& in){OfferData o;o.operation=in.text(32);o.digest=in.text(64);o.size=in.number();o.kind=in.text(8);o.app=in.text(64);o.version=in.text(40);o.encode();return o;}
 public:
     Session(const std::string& identity,Inbox& store,Runtime& operations):session(identity),inbox(store),runtime(operations),previousRequest(0){npm::need(operationId(identity),"BT001","Invalid session identity");}
     Frame dispatch(const Frame& frame){

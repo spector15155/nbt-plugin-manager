@@ -9,12 +9,16 @@ struct OfferData {
     OfferData():size(0){}
     std::string encode()const{
         npm::need(operationId(operation) && npm::hex(digest) && size>0 && size<=MaxArchive &&
-            (kind=="store" || kind=="plugin") && npm::token(app) && app.size()<=40 && npm::token(version),"BT002","Invalid transfer offer");
+            (kind=="store" || kind=="plugin" || kind=="nbtpkg") && npm::token(app) && app.size()<=64 && npm::token(version) && version.size()<=40,"BT002","Invalid transfer offer");
         npm::need(kind!="store" || app=="NpmManager","BT002","Store offer identity differs");
         if(kind=="plugin"){
             npm::need(app.substr(0,10)!="NpmManager","BT002","Store cannot be offered as a plugin");
             if(app!="aa-tile")npm::validId(app);
             npm::version(version);
+        }
+        if(kind=="nbtpkg"){
+            npm::need(app.find('.')!=std::string::npos || app.substr(0,3)=="Npm" || app=="NbtAad" || app=="aa-tile","BT002","nbtpkg id refused");
+            npm::need(app.substr(0,10)!="NpmManager","BT002","Store cannot be offered as nbtpkg");
         }
         std::ostringstream s;s<<"NBTPM-BT-OFFER-1\n"<<operation<<"\n"<<digest<<"\n"<<size<<"\n"<<kind<<"\n"<<app<<"\n"<<version<<"\n";return s.str();
     }

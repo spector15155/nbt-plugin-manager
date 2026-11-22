@@ -5,6 +5,7 @@
 #endif
 #include "session.hpp"
 #include "store_commit.hpp"
+#include "nbtpkg_install.hpp"
 #include "gap_service.hpp"
 #include "spp_gate.hpp"
 #include "tls_stream.h"
@@ -63,14 +64,16 @@ public:
     }
     npm::uicatalog::Catalog inventory(){return npm::uicatalog::collect(layout);}
     void validateArchive(const npmcompanion::OfferData& offer,const std::string& archive){
-        npm::need(offer.kind=="store","BT007","Catalog package adapter is not enabled yet");
-        npmcompanion::validateStoreArchive(archive);
+        if(offer.kind=="store"){npmcompanion::validateStoreArchive(archive);return;}
+        if(offer.kind=="nbtpkg"){npmcompanion::validateNbtpkgArchive(archive);return;}
+        throw npm::Error("BT007","Catalog package adapter is not enabled yet");
     }
     std::string commit(const npmcompanion::OfferData& offer,const std::string& archive){
         npm::need(!stopped && npmcompanion::nowMs()<expires,"BT010","Temporary lease expired");
         npm::need(npm::deviceFingerprint(layout)==fp,"BT010","HU firmware changed");
-        npm::need(offer.kind=="store","BT007","Unsupported installation adapter");
-        return npmcompanion::commitStore(offer,archive);
+        if(offer.kind=="store") return npmcompanion::commitStore(offer,archive);
+        if(offer.kind=="nbtpkg") return npmcompanion::commitNbtpkg(offer,archive);
+        throw npm::Error("BT007","Unsupported installation adapter");
     }
     void stop(){stopped=1;}
 };
