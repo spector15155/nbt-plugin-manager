@@ -208,6 +208,7 @@ struct GapService::Impl {
     std::vector<SeenPhone> dialPhones;
     size_t dialAt;
     std::string dialAddress;
+    std::string dialService;
     uint64_t dialNotBefore;
     bool dialHanded;
     bool dialBusy;
@@ -234,14 +235,20 @@ struct GapService::Impl {
             return true;
         }
         if (type == 0x200 && id == kRspServiceListQuery) {
-            if (dialPhase != DialList) return true;
             std::string address; std::vector<std::string> names;
             bool parsed = parseServiceNames(payload, len, &address, &names);
+            std::string token = parsed ? matchingService(names) : std::string();
+            if (!token.empty()) {
+                dialAddress = address; dialService = token; dialBusy = false; dialPhase = DialConnect; dialNotBefore = 0;
+                printf("[GapService] phone lists %s\n", token.c_str()); fflush(stdout);
+                return true;
+            }
+            if (dialPhase != DialList) return true;
             dialBusy = false;
-            if (parsed && listsStoreService(names)) {
-                dialAddress = address; dialPhase = DialConnect; dialNotBefore = 0;
-                printf("[GapService] phone %s lists %s\n", address.c_str(), kStoreServiceName); fflush(stdout);
-            } else if (dialAt + 1 < dialPhones.size()) {
+            if (!parsed) printf("[GapService] service list was not readable\n");
+            else printf("[GapService] store service not listed (%u: %.180s)\n", unsigned(names.size()), shownServices(names).c_str());
+            fflush(stdout);
+            if (dialAt + 1 < dialPhones.size()) {
                 dialAt++; dialPhase = DialList; dialNotBefore = 0;
             } else {
                 dialPhase = DialIdle; dialNotBefore = monotonicMs() + 3000;
@@ -253,9 +260,9 @@ struct GapService::Impl {
             std::string address, service; uint32_t error = 1;
             bool parsed = parseCarConnect(payload, len, &address, &service, &error);
             dialBusy = false;
-            if (parsed && error == 0 && (service == kStoreServiceName || service == kStoreServiceUuid)) {
+            if (parsed && error == 0 && sameStoreService(service)) {
                 dialAddress = address; dialPhase = DialNode; dialNotBefore = monotonicMs();
-                printf("[GapService] car dial accepted for %s\n", address.c_str()); fflush(stdout);
+                printf("[GapService] car dial accepted\n"); fflush(stdout);
             } else {
                 printf("[GapService] car dial refused error=%u\n", error); fflush(stdout);
                 dialPhase = DialIdle; dialNotBefore = monotonicMs() + 5000;
@@ -545,7 +552,7 @@ bool GapService::pollCarLink(Candidate& out) {
     }
     if (impl_->dialBusy || now < impl_->dialNotBefore) { pthread_mutex_unlock(&impl_->mutex); return false; }
     Impl::DialPhase phase = impl_->dialPhase;
-    std::string address;
+    std::string address, service;
     if (phase == Impl::DialList) {
         if (impl_->dialAt >= impl_->dialPhones.size()) {
             impl_->dialPhase = Impl::DialIdle; impl_->dialNotBefore = now + 3000;
@@ -554,9 +561,10 @@ bool GapService::pollCarLink(Candidate& out) {
         address = impl_->dialPhones[impl_->dialAt].address;
     } else if (phase == Impl::DialConnect) {
         address = impl_->dialAddress;
+        service = impl_->dialService;
     }
     impl_->dialBusy = true;
-    impl_->dialNotBefore = now + 4000;
+    impl_->dialNotBefore = now + 12000;
     if (phase == Impl::DialIdle) impl_->dialPhase = Impl::DialDevices;
     Client* client = impl_->client;
     pthread_mutex_unlock(&impl_->mutex);
@@ -571,7 +579,7 @@ bool GapService::pollCarLink(Candidate& out) {
         Client::putString(payload, kCarDialDevice);
         Client::putString(payload, kCarDialInstance);
         Client::putString(payload, address.c_str());
-        Client::putString(payload, kStoreServiceName);
+        Client::putString(payload, service.empty() ? kStoreServiceName : service.c_str());
     }
     if (!client->send(request, payload)) {
         pthread_mutex_lock(&impl_->mutex);

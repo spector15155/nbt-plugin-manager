@@ -7,6 +7,7 @@
 // node phone-opened links share. The phone listens under kStoreServiceName.
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include <string>
 #include <vector>
 
@@ -53,10 +54,59 @@ inline std::string colonAddress(const std::string& in) {
 // 2 connected, 3 service connected. In range is not enough to dial.
 inline bool phoneConnected(uint32_t connection) { return connection == 2 || connection == 3; }
 
-inline bool listsStoreService(const std::vector<std::string>& names) {
+inline char dialLower(char c) {
+    return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c;
+}
+
+// 32 hex digits, ignoring dashes and braces. Empty when it is not a UUID.
+inline std::string serviceKey(const std::string& in) {
+    std::string hex;
+    for (size_t i = 0; i < in.size(); ++i) {
+        char c = in[i];
+        if (c == '{' || c == '}' || c == '-') continue;
+        c = dialLower(c);
+        if (!dialHex(c)) return std::string();
+        hex += c;
+    }
+    return hex.size() == 32 ? hex : std::string();
+}
+
+inline bool sameStoreService(const std::string& listed) {
+    if (listed.size() == sizeof(kStoreServiceName) - 1) {
+        bool same = true;
+        for (size_t i = 0; i < listed.size(); ++i)
+            if (dialLower(listed[i]) != dialLower(kStoreServiceName[i])) same = false;
+        if (same) return true;
+    }
+    std::string key = serviceKey(listed);
+    return !key.empty() && key == serviceKey(kStoreServiceUuid);
+}
+
+// The list entry the stack itself used, or empty. ServiceConnect must send that entry.
+inline std::string matchingService(const std::vector<std::string>& names) {
     for (size_t i = 0; i < names.size(); ++i)
-        if (names[i] == kStoreServiceName || names[i] == kStoreServiceUuid) return true;
-    return false;
+        if (sameStoreService(names[i])) return names[i];
+    return std::string();
+}
+
+inline bool listsStoreService(const std::vector<std::string>& names) {
+    return !matchingService(names).empty();
+}
+
+inline std::string shownServices(const std::vector<std::string>& names) {
+    std::string out;
+    size_t n = names.size() < 4 ? names.size() : 4;
+    for (size_t i = 0; i < n; ++i) {
+        if (i) out += ", ";
+        size_t kept = 0;
+        for (size_t j = 0; j < names[i].size() && kept < 40; ++j) {
+            unsigned char c = (unsigned char)names[i][j];
+            out += (c >= 0x20 && c < 0x7f) ? (char)c : '?';
+            kept++;
+        }
+    }
+    if (names.size() > 4) out += ", ...";
+    return out;
 }
 
 class DialReader {
@@ -70,16 +120,16 @@ public:
         off_ += 4;
         return v;
     }
+    // The car may omit padding after the last string, and padding bytes are not zeros.
+    // A string ends at its first NUL. The length still includes that NUL.
     std::string str() {
         uint32_t len = u32();
-        if (!ok_ || !len || len > 240 || len > left() || p_[off_ + len - 1] != 0) { ok_ = false; return std::string(); }
-        std::string s(reinterpret_cast<const char*>(p_ + off_), len - 1);
-        off_ += len;
-        if (left() && (off_ & 3)) {
-            uint32_t pad = 4 - (off_ & 3);
-            if (pad > left()) off_ = n_;
-            else off_ += pad;
-        }
+        if (!ok_) return std::string();
+        if (len > 512 || len > left()) { ok_ = false; return std::string(); }
+        std::string s;
+        for (uint32_t i = 0; i < len && p_[off_ + i]; ++i) s += (char)p_[off_ + i];
+        uint32_t padded = (len + 3u) & ~3u;
+        off_ += padded < left() ? padded : left();
         return s;
     }
 private:
@@ -152,7 +202,30 @@ inline int carDialSelfCheck() {
     if (colonAddress("aabbccddeeff") != "AA:BB:CC:DD:EE:FF") return 2;
     if (!colonAddress("zz").empty() || phoneConnected(1) || !phoneConnected(2)) return 3;
     std::vector<std::string> names; names.push_back("HFP"); names.push_back(kStoreServiceName);
-    if (!listsStoreService(names)) return 4;
+    if (!listsStoreService(names) || !sameStoreService("nbtstoredebug")) return 4;
+    if (!sameStoreService("F861B20A-C7B1-4CF3-8908-59B049A1B8D0")) return 5;
+    if (sameStoreService("HFP") || sameStoreService("00001101-0000-1000-8000-00805F9B34FB")) return 6;
+    std::vector<uint8_t> payload;
+    const char* uuid = "F861B20A-C7B1-4CF3-8908-59B049A1B8D0";
+    const char* mac = "AA:BB:CC:DD:EE:FF";
+    uint32_t macLen = uint32_t(strlen(mac)) + 1, uuidLen = uint32_t(strlen(uuid)) + 1;
+    uint32_t words[] = {0, macLen};
+    for (int w = 0; w < 2; ++w) {
+        payload.push_back(uint8_t(words[w])); payload.push_back(uint8_t(words[w] >> 8));
+        payload.push_back(uint8_t(words[w] >> 16)); payload.push_back(uint8_t(words[w] >> 24));
+        if (w == 1) {
+            payload.insert(payload.end(), mac, mac + macLen);
+            while (payload.size() & 3) payload.push_back(0xab);
+        }
+    }
+    payload.push_back(1); payload.push_back(0); payload.push_back(0); payload.push_back(0);
+    payload.push_back(uint8_t(uuidLen)); payload.push_back(uint8_t(uuidLen >> 8));
+    payload.push_back(uint8_t(uuidLen >> 16)); payload.push_back(uint8_t(uuidLen >> 24));
+    payload.insert(payload.end(), uuid, uuid + uuidLen);
+    std::string address;
+    std::vector<std::string> listed;
+    if (!parseServiceNames(&payload[0], uint32_t(payload.size()), &address, &listed)) return 7;
+    if (address != "AA:BB:CC:DD:EE:FF" || matchingService(listed) != "F861B20A-C7B1-4CF3-8908-59B049A1B8D0") return 8;
     return 0;
 }
 
