@@ -3,10 +3,14 @@
 #define NBTPM_START_GUARD_HPP
 #include "../src/engine.hpp"
 #include "approved_profiles.hpp"
+#include "../src/store_autostart.hpp"
+#ifdef __QNX__
+#include "../src/qnx_process.hpp"
+#endif
 namespace npmguard {
 // No BMW methods are called by this gate. A successful attempt stays latched.
-// Only the explicit fixed StoreSessionStart path may archive its evidence after
-// proving a later inactive HMI instance. No boot-time or same-session retry.
+// One-time starts retain their original evidence and use StoreSessionStart for
+// a later inactive HMI. Persistent user opt-in has a separate once-per-boot gate.
 inline bool ready(const npm::Layout& l, bool reviewedProfile, long now, std::string* checkedFingerprint = 0) {
     if (!reviewedProfile) return false;
     std::string base = l.settings() + "/";
@@ -44,6 +48,12 @@ inline bool allowed() {
         const npm::Layout l;
         std::string fingerprint = npm::deviceFingerprint(l);
         if (!npmApprovedHmiProfile(fingerprint)) return false;
+#ifdef __QNX__
+        if(npm::exists(l.settingsRoot.file("store-autostart"))){
+            npm::QnxProcess hmi((unsigned)getpid());npm::modules::Identity hmiId=hmi.identity();
+            return npm::acquireStoreAutostart(l,fingerprint,npm::storeBootSession(l),hmiId.pid,hmiId.started);
+        }
+#endif
         return acquire(l, true, (long)time(NULL));
     } catch (...) { return false; }
 }

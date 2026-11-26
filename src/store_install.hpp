@@ -50,10 +50,10 @@ private:
         for(size_t i=0;i<mounts.size();++i)if(mounts[i].substr(0,5)=="umass")absent(l.root+"/mnt/"+mounts[i]+"/NBT_SAFE_MODE");
     }
     bool matchesNew() const {
-        for(unsigned i=0;i<9;++i){if(!exists(installed(i)))return false;trusted(installed(i),2*1024*1024);if(sha(installed(i))!=storeHashes[i])return false;}return true;
+        for(unsigned i=0;i<9;++i){if(!exists(installed(i)))return false;trusted(installed(i),2*1024*1024);if(storeFileDigest(installed(i),i)!=storeHashes[i])return false;}return true;
     }
     void checkOld() const {
-        for(unsigned i=0;i<9;++i){trusted(installed(i),2*1024*1024);need(sha(installed(i))==previousStoreHashes[i],"PM029","Only the exact reviewed baseline can be upgraded");}
+        for(unsigned i=0;i<9;++i){trusted(installed(i),2*1024*1024);need(storeFileDigest(installed(i),i)==previousStoreHashes[i],"PM029","Only the exact reviewed baseline can be upgraded");}
     }
     void processCheck(){
         uint64_t dev=0,ino=0;struct stat s;

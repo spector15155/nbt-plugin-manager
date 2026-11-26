@@ -18,7 +18,12 @@ inline bool historicalUnload(const Layout& l,const std::string& fp,uint64_t curr
     std::istringstream in(raw);need(bool(in>>magic>>recordedFp>>kit>>library>>oldPid>>oldStarted)&&!(in>>extra),"PM029","Incomplete unload history; export its journal");
     std::ostringstream canonical;canonical<<magic<<"\n"<<recordedFp<<"\n"<<kit<<"\n"<<library<<"\n"<<oldPid<<"\n"<<oldStarted<<"\n";
     need(raw==canonical.str()&&magic=="NBTPM-STORE-UNLOAD-1"&&recordedFp==fp&&oldPid>0&&oldPid<=2147483647U&&oldStarted>0,"PM029","Unrecognized unload history identity");
-    need((kit==previousStoreHashes[8]&&library==previousStoreHashes[0])||(kit==storeKitDigest&&library==storeHashes[0]),"PM029","Unload history does not match a reviewed store");
+    // Keep the exact pre-upgrade journal recorded on this HU even though the
+    // installed predecessor has since changed. No payload is approved by this
+    // pair: all nine installed files and the later unmapped HMI are still checked.
+    bool earlier=kit=="40dc2a49ba6145e8f928514d3b5b56ce407ede15f38924f7dbb1f2c38424e8e9"&&
+                 library=="404a6939f90acd3e57aa27887cc71cd46205afbc4fdf164395aeb401b0f21abd";
+    need((kit==previousStoreHashes[8]&&library==previousStoreHashes[0])||(kit==storeKitDigest&&library==storeHashes[0])||earlier,"PM029","Unload history does not match a reviewed store");
     need(currentStarted>oldStarted,"PM029","Unload test belongs to this or a newer HMI instance. Restart HMI normally, leave the store closed, and review again");
     if(exists(ack))need(unloadHistoryText(ack,128)=="NBTPM-STORE-UNLOAD-ACK-1\n","PM029","Invalid unload acknowledgement history");
     if(exists(result)){

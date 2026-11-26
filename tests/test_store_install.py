@@ -87,6 +87,19 @@ class StoreInstallTests(unittest.TestCase):
  def run_install(self,r,mode='normal',ok=True):
     result=subprocess.run([str(self.binary),str(r),mode],capture_output=True,text=True,timeout=20)
     self.assertEqual(result.returncode,0 if ok else 1,result.stderr);return result
+ def logged_earlier_unload(self,r,started='999999999',library='404a6939f90acd3e57aa27887cc71cd46205afbc4fdf164395aeb401b0f21abd'):
+    settings=r/'var/opt/nbtpm';fp=(settings/'boot-trial').read_text().splitlines()[0]
+    frame='NBTPM-STORE-UNLOAD-1\n'+fp+'\n40dc2a49ba6145e8f928514d3b5b56ce407ede15f38924f7dbb1f2c38424e8e9\n'+library+'\n262200\n'+started+'\n'
+    attempt=settings/'store-unload-attempt';attempt.write_text(frame);attempt.chmod(0o600);return attempt
+ def test_pre_upgrade_unload_from_supplied_log_is_retained_after_later_hmi(self):
+    r=self.fixture();attempt=self.logged_earlier_unload(r);before=attempt.read_bytes()
+    self.run_install(r,'review-only');self.assertEqual(attempt.read_bytes(),before)
+    self.run_install(r);self.assertEqual(attempt.read_bytes(),before)
+ def test_pre_upgrade_unload_still_rejects_same_or_newer_hmi_and_unknown_pairs(self):
+    for started,library in [('1000000000','404a6939f90acd3e57aa27887cc71cd46205afbc4fdf164395aeb401b0f21abd'),('1000000001','404a6939f90acd3e57aa27887cc71cd46205afbc4fdf164395aeb401b0f21abd'),('999999999','0'*64),('999999999','5e1c76788e4d2ed76b9178e43d1a778e653ad9efd908d127c657de98ee7593d0')]:
+        with self.subTest(started=started,library=library):
+            r=self.fixture();attempt=self.logged_earlier_unload(r,started,library);before=attempt.read_bytes()
+            self.run_install(r,'review-only',False);self.assertEqual(attempt.read_bytes(),before)
  def test_upgrade_keeps_old_files_and_attempt_and_publishes_paired_ui(self):
     r=self.fixture();previous=(r/'var/opt/nbtpm/hmi-attempt').read_bytes();self.run_install(r)
     history=r/('var/opt/nbtpm/store-install-'+self.digest[:16]);self.assertEqual((history/'previous-hmi-attempt').read_bytes(),previous)
