@@ -89,6 +89,40 @@ class StoreLifecycleTests(unittest.TestCase):
         self.invoke(root, 'enable', False)
         self.assertFalse((root/'var/opt/nbtpm/store-autostart').exists())
 
+    def test_recent_store_disable_and_remove_use_its_own_pins(self):
+        path=ROOT/'build/ui-preview/recent-manager.zip'
+        if not path.is_file():self.skipTest('Exact 0.1.7 kit required')
+        with zipfile.ZipFile(path) as z:kit={n:z.read(n) for n in z.namelist()}
+        root=fixtures.StoreInstallTests.fixture(self,kit=kit)
+        self.invoke(root,'enable',False)
+        manifest=root/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest'
+        manifest.write_bytes(manifest.read_bytes().replace(b'<autoStart>no</autoStart>',b'<autoStart>yes</autoStart>'))
+        self.invoke(root,'disable')
+        self.assertIn(b'<autoStart>no</autoStart>',manifest.read_bytes())
+        self.invoke(root,'remove')
+        self.assertFalse(manifest.parent.exists())
+        self.assertFalse((root/'fs/sda0/opt/nbtpm').exists())
+
+    def test_upgrade_archives_old_autostart_pair_and_can_enable_current_store(self):
+        path=ROOT/'build/ui-preview/recent-manager.zip'
+        if not path.is_file():self.skipTest('Exact 0.1.7 kit required')
+        with zipfile.ZipFile(path) as z:kit={n:z.read(n) for n in z.namelist()}
+        root=fixtures.StoreInstallTests.fixture(self,kit=kit)
+        settings=root/'var/opt/nbtpm';fp=(settings/'hmi-attempt').read_text().strip()
+        grant='NBTPM-STORE-AUTOSTART-1\n'+fp+'\n'+hashlib.sha256(kit['libNpmManager.so']).hexdigest()+'\n'+hashlib.sha256(kit['NpmManager.manifest']).hexdigest()+'\n'+'b'*32+'\n'
+        attempt='NBTPM-STORE-AUTOSTART-ATTEMPT-1\n'+hashlib.sha256(grant.encode()).hexdigest()+'\n'+'9'*32+'\n123\n1000000000\n'
+        for name,data in [('store-autostart',grant),('store-autostart-attempt',attempt)]:
+            file=settings/name;file.write_text(data);file.chmod(0o600)
+        manifest=root/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest'
+        manifest.write_bytes(manifest.read_bytes().replace(b'<autoStart>no</autoStart>',b'<autoStart>yes</autoStart>'))
+        self.invoke(root,'reinstall')
+        history=settings/('store-install-'+hashlib.sha256(self.new['bootstrap.npm']).hexdigest()[:16])
+        self.assertEqual((history/'previous-store-autostart').read_text(),grant)
+        self.assertEqual((history/'previous-store-autostart-attempt').read_text(),attempt)
+        self.assertFalse((settings/'store-autostart').exists())
+        self.assertFalse((settings/'store-autostart-attempt').exists())
+        self.invoke(root,'enable');self.invoke(root,'auto-first');self.invoke(root,'auto-next')
+
     def test_receipt_review_distinguishes_completed_other_operation(self):
         root = self.fixture(False)
         settings, history, _ = fixtures.StoreInstallTests.completed_installation(self, root)

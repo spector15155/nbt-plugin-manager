@@ -59,11 +59,12 @@ class StoreInstallTests(unittest.TestCase):
     subprocess.run(['g++','-std=c++98','-DNBTPM_HOST','-Wall','-Wextra','-Werror','-Wno-deprecated-declarations','-I',str(ROOT/'src'),str(src),'-lcrypto','-o',str(cls.binary)],check=True)
     with zipfile.ZipFile(ROOT/'build/ui-preview/manager.zip') as z:cls.new={n:z.read(n) for n in z.namelist()}
     with zipfile.ZipFile(ROOT/'build/ui-preview/previous-manager.zip') as z:cls.old={n:z.read(n) for n in z.namelist()}
-    pins=re.findall(r'"([0-9a-f]{64})"',(ROOT/'src/store_baseline.hpp').read_text())
+    pins=re.findall(r'"([0-9a-f]{64})"',(ROOT/'src/store_baseline.hpp').read_text().split('recentStoreHashes')[0])
     names=['libNpmManager.so','NpmManager.manifest','NpmManager.xml','NpmManager_ALL_Texts.zip','NpmManager_ALL_Images.zip','nbtpm','nbtpm-inspect','nbtpm-boot-guard','bootstrap.npm']
     assert [hashlib.sha256(cls.old[n]).hexdigest() for n in names]==pins,'previous-manager.zip must be the exact compiled baseline, not an older kit'
     cls.digest=hashlib.sha256(cls.new['bootstrap.npm']).hexdigest()
- def fixture(self,old=True):
+ def fixture(self,old=True,kit=None):
+    oldkit=self.old if kit is None else kit
     temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup);r=Path(temp.name)
     for p in ['fs/sda0/opt/hmi/ID5/data/ro/Plugins/NbtAad','fs/sda0/opt/hmi/ID5/bin','fs/sda0/opt/hmi/ID5/lib','var/opt/nbtpm','dev/shmem','mnt']:(r/p).mkdir(parents=True,exist_ok=True)
     (r/'var/opt/nbtpm').chmod(0o700)
@@ -77,10 +78,10 @@ class StoreInstallTests(unittest.TestCase):
         claim=p.with_name(p.name+'.claim');claim.write_text('NBTPM-PROBE-1 '+'a'*32+' '+hashlib.sha256(data).hexdigest()+' '+str(len(data))+'\n');claim.chmod(0o600)
     if old:
         plugin=r/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager';plugin.mkdir();helper=r/'fs/sda0/opt/nbtpm';helper.mkdir()
-        for name,data in self.old.items():
+        for name,data in oldkit.items():
             p=(plugin if name.startswith(('libNpm','Npm')) else helper)/name;p.write_bytes(data);p.chmod(0o755 if name in ['libNpmManager.so','nbtpm','nbtpm-inspect','nbtpm-boot-guard'] else 0o600 if name=='bootstrap.npm' else 0o644)
         settings=r/'var/opt/nbtpm'
-        state={'boot-trial':fp+'\n'+hashlib.sha256(self.old['NpmManager.manifest']).hexdigest()+'\n'+hashlib.sha256(self.old['libNpmManager.so']).hexdigest()+'\n',
+        state={'boot-trial':fp+'\n'+hashlib.sha256(oldkit['NpmManager.manifest']).hexdigest()+'\n'+hashlib.sha256(oldkit['libNpmManager.so']).hexdigest()+'\n',
           'hmi-attempt':fp+'\n','boot-attempt':'NBTPM-BOOT-ATTEMPT-1 '+fp+' 1000\n','registered-start-attempt':'retained old journal\n','device.conf':'NBTPM-DEVICE-1 '+fp+' deny-local-packages\n'}
         for name,data in state.items():p=settings/name;p.write_text(data);p.chmod(0o600)
     return r
@@ -100,6 +101,50 @@ class StoreInstallTests(unittest.TestCase):
         with self.subTest(started=started,library=library):
             r=self.fixture();attempt=self.logged_earlier_unload(r,started,library);before=attempt.read_bytes()
             self.run_install(r,'review-only',False);self.assertEqual(attempt.read_bytes(),before)
+ def recent_kit(self):
+    path=ROOT/'build/ui-preview/recent-manager.zip'
+    if not path.is_file():self.skipTest('Exact 0.1.7 kit required')
+    with zipfile.ZipFile(path) as z:return {n:z.read(n) for n in z.namelist()}
+ def test_delivered_018_kit_upgrades_without_removal(self):
+    path=ROOT/'build/ui-preview/release-018-manager.zip'
+    if not path.is_file():self.skipTest('Exact 0.1.8 kit required')
+    with zipfile.ZipFile(path) as z:kit={n:z.read(n) for n in z.namelist()}
+    if hashlib.sha256(kit['bootstrap.npm']).hexdigest()==self.digest:self.skipTest('Build the successor kit first')
+    root=self.fixture(kit=kit)
+    settings,history,intent=self.completed_installation(root,kit)
+    self.run_install(root,'review-only')
+    self.run_install(root)
+    self.assertEqual((history/'completed-install-attempt').read_text(),intent)
+    self.assertIn(self.digest,(settings/'store-install-attempt').read_text())
+ def test_recent_predecessor_completed_history_upgrades_and_retains_backup(self):
+    kit=self.recent_kit();r=self.fixture(kit=kit)
+    settings,history,intent=self.completed_installation(r,kit)
+    for name in ('previous-store-autostart','previous-store-autostart-attempt'):
+        file=history/name;file.write_text('retained private prior autostart history\n');file.chmod(0o600)
+    self.run_install(r,'review-only')
+    self.run_install(r)
+    self.assertEqual((history/'completed-install-attempt').read_text(),intent)
+    backup=r/('fs/sda0/opt/nbtpm-store-'+'a'*32+'/old-plugin/libNpmManager.so')
+    self.assertEqual(backup.read_bytes(),kit['libNpmManager.so'])
+    self.assertEqual((r/'fs/sda0/opt/nbtpm/nbtpm').read_bytes(),self.new['nbtpm'])
+ def test_recent_predecessor_preserves_historical_unload_and_accepts_autostart_field(self):
+    r=self.fixture(kit=self.recent_kit());attempt=self.logged_earlier_unload(r);prior=attempt.read_bytes()
+    manifest=r/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest'
+    manifest.write_bytes(manifest.read_bytes().replace(b'<autoStart>no</autoStart>',b'<autoStart>yes</autoStart>'))
+    self.run_install(r,'review-only');self.run_install(r)
+    self.assertEqual(attempt.read_bytes(),prior)
+ def test_mixed_predecessors_and_mismatched_trial_or_intent_are_refused(self):
+    kit=self.recent_kit()
+    for case in ('mixed','trial','intent'):
+        with self.subTest(case=case):
+            r=self.fixture(kit=kit);settings=r/'var/opt/nbtpm'
+            if case=='mixed':(r/'fs/sda0/opt/nbtpm/nbtpm').write_bytes(self.old['nbtpm'])
+            elif case=='trial':
+                trial=settings/'boot-trial';trial.write_text(trial.read_text().replace(hashlib.sha256(kit['libNpmManager.so']).hexdigest(),hashlib.sha256(self.old['libNpmManager.so']).hexdigest()))
+            else:self.completed_installation(r,self.old)
+            self.run_install(r,ok=False)
+            self.assertEqual((r/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/libNpmManager.so').read_bytes(),kit['libNpmManager.so'])
+            self.assertFalse((settings/'hmi-arm').exists())
  def test_upgrade_keeps_old_files_and_attempt_and_publishes_paired_ui(self):
     r=self.fixture();previous=(r/'var/opt/nbtpm/hmi-attempt').read_bytes();self.run_install(r)
     history=r/('var/opt/nbtpm/store-install-'+self.digest[:16]);self.assertEqual((history/'previous-hmi-attempt').read_bytes(),previous)
@@ -112,8 +157,9 @@ class StoreInstallTests(unittest.TestCase):
     r=self.fixture(False);self.run_install(r)
     self.assertTrue((r/'var/opt/nbtpm/device.conf').is_file());self.assertTrue((r/'var/opt/nbtpm/boot-attempt').is_file())
     self.assertIn(b'<autoStart>no</autoStart>',(r/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest').read_bytes())
- def completed_installation(self,r):
-    settings=r/'var/opt/nbtpm';old_digest=hashlib.sha256(self.old['bootstrap.npm']).hexdigest()
+ def completed_installation(self,r,kit=None):
+    oldkit=self.old if kit is None else kit
+    settings=r/'var/opt/nbtpm';old_digest=hashlib.sha256(oldkit['bootstrap.npm']).hexdigest()
     old_history=settings/('store-install-'+old_digest[:16]);old_history.mkdir(mode=0o700)
     intent='NBTPM-STORE-INSTALL-1\n'+old_digest+'\n'+'b'*32+'\n'
     p=settings/'store-install-attempt';p.write_text(intent);p.chmod(0o600)

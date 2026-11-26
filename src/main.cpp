@@ -143,6 +143,14 @@ static void ui(const std::string& action, const std::string& parameter,const std
 #endif
         atomicText(layout.settingsRoot.file("ui-catalog"),uicatalog::encode(listed,(unsigned)current,request));return;
     }
+    if(action=="plugin-autostart"){
+        need(!parameter.empty() && parameter.size()<=10 && parameter.find_first_not_of("0123456789")==std::string::npos,
+             "PM028","Invalid HMI session");
+        int current=atoi(parameter.c_str());
+        need(current>0 && current==getppid(),"PM028","Autostart must be requested by the calling HMI process");
+        std::string result=uicatalog::changeAutostart(layout,request);
+        printf("%s",result.c_str());return;
+    }
     if(action=="plugin-load" || action=="plugin-unload"){
         need(!parameter.empty() && parameter.size()<=10 && parameter.find_first_not_of("0123456789")==std::string::npos,"PM028","Invalid HMI session");
         int current=atoi(parameter.c_str());need(current>0 && current==getppid(),"PM028","PluginLoad must be requested by the calling HMI process");
@@ -224,7 +232,7 @@ int main(int argc, char** argv) {
             if (argc == 2) { printf("Recovery token: %s\n", recoveryTicket().c_str()); return 0; }
             need(argc == 3, "PM005", "recover [TOKEN]"); perform("recover", "-", argv[2]); return 0;
         }
-        if (command == "ui") { uiMode = true; need(argc>=3 && argc<=5,"PM005","ui ACTION [PID] [REQUEST]");
+        if (command == "ui") { need(argc>=3 && argc<=5,"PM005","ui ACTION [PID] [REQUEST]");uiMode=std::string(argv[2])!="plugin-autostart";
             need(std::string(argv[2])!="browse" || argc==5,"PM028","Browse requires a parent and request");
             ui(argv[2],argc>=4?argv[3]:"",argc==5?argv[4]:"");return 0; }
         throw Error("PM005", "Unknown command");

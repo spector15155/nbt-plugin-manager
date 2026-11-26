@@ -23,7 +23,7 @@ inline bool historicalUnload(const Layout& l,const std::string& fp,uint64_t curr
     // pair: all nine installed files and the later unmapped HMI are still checked.
     bool earlier=kit=="40dc2a49ba6145e8f928514d3b5b56ce407ede15f38924f7dbb1f2c38424e8e9"&&
                  library=="404a6939f90acd3e57aa27887cc71cd46205afbc4fdf164395aeb401b0f21abd";
-    need((kit==previousStoreHashes[8]&&library==previousStoreHashes[0])||(kit==storeKitDigest&&library==storeHashes[0])||earlier,"PM029","Unload history does not match a reviewed store");
+    need((kit==previousStoreHashes[8]&&library==previousStoreHashes[0])||(kit==recentStoreHashes[8]&&library==recentStoreHashes[0])||(kit==release018StoreHashes[8]&&library==release018StoreHashes[0])||(kit==storeKitDigest&&library==storeHashes[0])||earlier,"PM029","Unload history does not match a reviewed store");
     need(currentStarted>oldStarted,"PM029","Unload test belongs to this or a newer HMI instance. Restart HMI normally, leave the store closed, and review again");
     if(exists(ack))need(unloadHistoryText(ack,128)=="NBTPM-STORE-UNLOAD-ACK-1\n","PM029","Invalid unload acknowledgement history");
     if(exists(result)){

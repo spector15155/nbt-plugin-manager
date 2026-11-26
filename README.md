@@ -1,10 +1,12 @@
 # NBT Plugin Manager
 
+Store 0.1.8-dev can start the explicitly enrolled installed Bluetooth agent from its existing startup path. Agent 0.2.0-dev also retains the temporary RAM mode and adds local stock-SSH startup plus installed-agent management. See [installed-agent setup](../nbt-workbench-android/docs/BLUETOOTH_AGENT.md). These paths have host-test and build coverage; physical HU behavior remains unverified.
+
 Experimental plugin manager for NBT Evo ID5/ID6. Builds independently with QNX SDP 6.5.
 
 The [installed-plugin browser](docs/UI.md) has icon rows and read-only settings pages. Its paired HMI/helper kit is bundled with the Android installer.
 
-The [Bluetooth companion](docs/BLUETOOTH_UPDATES.md) is a temporary RAM-only lab agent with ENET enrollment, authenticated inventory and one pinned store-update adapter. Hardware qualification is pending; there is no boot autostart or general remote plugin installer.
+The [Bluetooth companion](docs/BLUETOOTH_UPDATES.md) is a temporary RAM-only lab agent with ENET enrollment, authenticated inventory and one pinned store-update adapter. Hardware qualification is pending. Optional installed-agent startup is described above; a general remote plugin installer is unsupported.
 
 **The default release is read-only diagnostics.** The package manager and HMI are lab-only. Native UI startup and recovery remain unqualified. The compiled firmware list contains an explicit trial profile; a matching fingerprint alone does not verify startup or recovery. A private expiring one-shot permission is also required.
 

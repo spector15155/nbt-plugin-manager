@@ -118,9 +118,31 @@ class UiCatalogTests(unittest.TestCase):
     self.assertNotEqual(moved.returncode,0);self.assertEqual(user.read_bytes(),userBytes)
  def test_adoption_marks_the_plugin_without_changing_its_files(self):
     path=self.plugin('NpmDemo',auto='yes');before=path.read_bytes()
+    path.write_text(path.read_text().replace('</plugin>','<version>1.7.4</version></plugin>'));before=path.read_bytes()
     marker=self.settings/'adopted-NpmDemo';marker.write_text('NBTPM-ADOPT-1\nNpmDemo\n')
-    out=self.collect();self.assertIn('0 NpmDemo 1 1 4 unknown',out);self.assertEqual(path.read_bytes(),before)
+    out=self.collect();self.assertIn('0 NpmDemo 1 1 4 1.7.4',out);self.assertEqual(path.read_bytes(),before)
     self.assertEqual(self.decode(out).returncode,0)
+ def test_android_auto_last_run_build_is_distinguished_from_manifest_version(self):
+    manifest=self.plugin('NbtAad')
+    (self.settings/'adopted-NbtAad').write_text('NBTPM-ADOPT-1\nNbtAad\n')
+    log=self.root/'dev/shmem/nbt-aad-app.log';log.parent.mkdir(parents=True)
+    log.write_text('---- nbt-aad-app RAM log (/dev/shmem/nbt-aad-app.log, 5 MB cap) ----\n  Build: rhmiapp-44-gpswfd-usb-update-v1 (Nov 12 2026 19:00:00)\n')
+    self.assertIn('0 NbtAad 1 0 4 last-run.rhmiapp-44-gpswfd-usb-update-v1',self.collect())
+    manifest.write_text(manifest.read_text().replace('</plugin>','<version>1.8.67</version></plugin>'))
+    self.assertIn('0 NbtAad 1 0 4 1.8.67',self.collect())
+ def test_production_autostart_changes_only_the_selected_manifest(self):
+    ro=self.plugin('NpmDemo',0,auto='yes');user=self.plugin('NpmDemo',2,auto='yes')
+    before=ro.read_bytes();pid=str(os.getpid())
+    command=[str(self.manager),'--root',str(self.root),'ui','plugin-autostart']
+    result=subprocess.run(command+[pid,'2/NpmDemo/off'],check=True,capture_output=True,text=True,timeout=10)
+    self.assertIn('NBTPM-PLUGIN-AUTOSTART-1 2/NpmDemo/off',result.stdout)
+    self.assertIn('<autoStart>no</autoStart>',user.read_text())
+    self.assertEqual(ro.read_bytes(),before)
+    for args in [('1','0/NpmDemo/off'),(pid,'1/NpmDemo/off'),(pid,'0/NpmManager/on'),(pid,'0/NpmDemo/invalid')]:
+        result=subprocess.run(command+list(args),capture_output=True,text=True,timeout=10)
+        self.assertNotEqual(result.returncode,0)
+        self.assertNotIn('NBTPM-PLUGIN-AUTOSTART-1',result.stdout)
+    self.assertEqual(ro.read_bytes(),before)
  def test_production_browse_is_parent_bound_and_does_not_modify_plugins(self):
     path=self.plugin('NpmDemo',auto='yes');before=path.read_bytes()
     result=subprocess.run([str(self.manager),'--root',str(self.root),'ui','browse',str(os.getpid()),'b'*32],capture_output=True,text=True,timeout=10)

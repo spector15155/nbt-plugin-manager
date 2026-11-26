@@ -45,6 +45,57 @@ inline unsigned startup(const std::string& xml) {
     value=value.substr(first,last-first+1);
     return value=="yes"?1:value=="no"?0:2;
 }
+inline std::string manifestVersion(const std::string& xml) {
+    if(xml.find("<!")!=std::string::npos)return "unknown";
+    const std::string open="<version>",close="</version>";
+    size_t at=xml.find(open),end=xml.find(close);
+    if(at==std::string::npos || end==std::string::npos || end<at+open.size() ||
+       xml.find(open,at+open.size())!=std::string::npos ||
+       xml.find(close,end+close.size())!=std::string::npos)return "unknown";
+    std::string value=xml.substr(at+open.size(),end-at-open.size());
+    size_t first=value.find_first_not_of(" \r\n\t"),last=value.find_last_not_of(" \r\n\t");
+    if(first==std::string::npos)return "unknown";
+    value=value.substr(first,last-first+1);
+    return value.size()<=64 && token(value) && value.find("last-run.")!=0?value:"unknown";
+}
+inline std::string lastAndroidAutoBuild(const Layout& layout) {
+    std::string log=layout.root+"/dev/shmem/nbt-aad-app.log";
+    struct stat before;
+    if(lstat(log.c_str(),&before)!=0)return "unknown";
+    int flags=O_RDONLY|O_NONBLOCK;
+#ifdef O_NOFOLLOW
+    flags|=O_NOFOLLOW;
+#endif
+    bool readable=S_ISREG(before.st_mode);
+#ifdef __QNX__
+    readable=readable || S_TYPEISSHM(&before);
+#endif
+    if(!readable)return "unknown";
+    int fd=open(log.c_str(),flags);
+    if(fd<0)return "unknown";
+    struct stat opened;
+    char header[512];
+    ssize_t count=-1;
+    if(fstat(fd,&opened)==0 && opened.st_dev==before.st_dev && opened.st_ino==before.st_ino)
+        count=::read(fd,header,sizeof(header));
+    close(fd);
+    if(count<=0)return "unknown";
+    std::string data(header,static_cast<size_t>(count));
+    if(data.find("---- nbt-aad-app RAM log (")!=0)return "unknown";
+    const std::string prefix="  Build: ";
+    size_t start=data.find('\n');
+    if(start==std::string::npos || data.compare(++start,prefix.size(),prefix)!=0)return "unknown";
+    start+=prefix.size();
+    size_t end=data.find('\n',start);
+    if(end==std::string::npos)return "unknown";
+    std::string build=data.substr(start,end-start);
+    build=build.substr(0,build.find_first_of(" \r\t"));
+    return build.size()<=64 && token(build)?"last-run."+build:"unknown";
+}
+inline std::string versionLabel(const Row& row) {
+    if(row.version.compare(0,9,"last-run.")==0)return "Last run: "+row.version.substr(9);
+    return row.version=="unknown"?"Version unavailable":"Version: "+row.version;
+}
 inline std::string pluginRoot(unsigned source){
     need(source==0 || source==2,"PM028","Plugin root is not configurable");
     return source==0?"/fs/sda0/opt/hmi/ID5/data/ro/Plugins":"/fs/sda1/opt/hmi/data/ID5/Plugins";
@@ -62,18 +113,35 @@ inline std::string parkedManifest(const Layout& layout,unsigned source,const std
 inline void remountApplication(const Layout& layout,bool rw){
 #ifdef __QNX__
     char* args[]={(char*)"/bin/mount",rw?(char*)"-uw":(char*)"-ur",(char*)"/fs/sda0",0};
-    pid_t child;need(posix_spawn(&child,args[0],0,0,args,environ)==0,"PM028","Cannot remount application volume");
-    int result=0;pid_t got;do{got=waitpid(child,&result,0);}while(got<0 && errno==EINTR);
-    need(got==child && WIFEXITED(result),"PM028","Remount completion unknown");
-    struct statvfs flags;need(statvfs((layout.root+"/fs/sda0").c_str(),&flags)==0,"PM028","Cannot inspect remount");
-    need(bool(flags.f_flag&ST_RDONLY)==!rw,"PM028","Application volume did not change mode");
+    char* env[]={(char*)"PATH=/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin",
+        (char*)"LD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib",(char*)"LC_ALL=C",0};
+    pid_t child;
+    int rc=posix_spawn(&child,args[0],0,0,args,env);
+    if(rc!=0)throw Error("PM028",std::string("Cannot launch mount: ")+strerror(rc));
+    int result=0;
+    pid_t got;
+    do{got=waitpid(child,&result,0);}while(got<0 && errno==EINTR);
+    int waitError=got<0?errno:0;
+    struct statvfs flags;
+    need(statvfs((layout.root+"/fs/sda0").c_str(),&flags)==0,"PM028","Cannot inspect /fs/sda0 mount flags");
+    if(bool(flags.f_flag&ST_RDONLY)==!rw)return;
+    std::ostringstream reason;
+    reason<<"/fs/sda0 stayed "<<(rw?"read-only":"writable")<<" (mount";
+    if(got==child && WIFEXITED(result))reason<<" exit "<<WEXITSTATUS(result);
+    else if(waitError)reason<<" wait errno "<<waitError;
+    reason<<")";
+    throw Error("PM028",reason.str());
 #else
     (void)layout;(void)rw;
 #endif
 }
 struct AppWrite {
     const Layout& layout; bool armed;
-    explicit AppWrite(const Layout& l,bool needed):layout(l),armed(false){if(needed){remountApplication(layout,true);armed=true;}}
+    explicit AppWrite(const Layout& l,bool needed):layout(l),armed(false){
+        if(!needed)return;
+        try{remountApplication(layout,true);armed=true;}
+        catch(...){try{remountApplication(layout,false);}catch(...){}throw;}
+    }
     ~AppWrite(){if(armed){try{remountApplication(layout,false);}catch(...){}}}
     void release(){if(armed){remountApplication(layout,false);armed=false;}}
 };
@@ -104,14 +172,36 @@ inline void setAutostart(Layout& layout,Row& row,bool on){
     std::string live=liveManifest(layout,row.source,row.id),parked=parkedManifest(layout,row.source,row.id);
     bool liveNow=exists(live);std::string path=liveNow?live:parked;
     need(exists(path),"PM028","Plugin manifest is missing");
+    npm::path(path);
     struct stat was=regular(path,16384);
-    std::string next=rewriteAutostart(read(path,16384),on);
-    if(startup(read(path,16384))==(on?1u:0u) && next==read(path,16384)){row.autostart=on?1:0;return;}
+    std::string xml=read(path,16384);
+    if(startup(xml)==(on?1u:0u)){row.autostart=on?1:0;return;}
+    std::string next=rewriteAutostart(xml,on);
     AppWrite volume(layout,row.source==0);
     writeManifest(path,next,was.st_mode&07777,was.st_uid,was.st_gid);
     row.autostart=startup(read(path,16384));row.enabled=liveNow?1:0;
     need(row.autostart==(on?1u:0u),"PM028","Autostart did not stick");
     volume.release();
+}
+// This argument is passed directly to the parent-bound helper as one argv entry.
+inline std::string autostartArgument(const Row& row,bool on){
+    return std::string(row.source==0?"0/":"2/")+row.id+(on?"/on":"/off");
+}
+inline std::string changeAutostart(Layout& layout,const std::string& argument){
+    size_t slash=argument.find('/',2);
+    need(argument.size()>=6 && slash!=std::string::npos && argument[1]=='/' &&
+         (argument[0]=='0'||argument[0]=='2'),"PM028","Invalid autostart selection");
+    Row row;
+    row.source=argument[0]=='0'?0:2;
+    row.id=argument.substr(2,slash-2);
+    std::string mode=argument.substr(slash+1);
+    need(visible(row) && (mode=="on" || mode=="off"),"PM028","Invalid autostart selection");
+    std::string live=liveManifest(layout,row.source,row.id);
+    std::string manifest=exists(live)?live:parkedManifest(layout,row.source,row.id);
+    path(manifest);regular(manifest,16384);
+    row.autostart=startup(read(manifest,16384));
+    setAutostart(layout,row,mode=="on");
+    return "NBTPM-PLUGIN-AUTOSTART-1 "+autostartArgument(row,row.autostart==1)+"\n";
 }
 // Files stay where they are. The HMI request is PluginLoad or PluginUnload for this id at the RO location.
 inline void requireLoadTarget(const Layout& layout,const Row& row){
@@ -150,7 +240,13 @@ inline Catalog collect(const Layout& layout) {
                 if(!live){std::string parked=parkedManifest(layout,source,id);if(exists(parked)){manifest=parked;row.enabled=0;}}
                 if(!exists(manifest)){++out.omitted;continue;}
                 path(manifest);regular(manifest,16384);
-                row.autostart=startup(read(manifest,16384));
+                std::string xml=read(manifest,16384);
+                row.autostart=startup(xml);
+                if(row.version=="unknown" || (id=="NbtAad" && row.version=="0.0.0")){
+                    row.version=manifestVersion(xml);
+                    if(row.version=="unknown" && source==0 && id=="NbtAad")
+                        row.version=lastAndroidAutoBuild(layout);
+                }
                 if(live)row.enabled=1;
                 if(out.rows.size()==MaxRows){++out.omitted;continue;}
                 out.rows.push_back(row);
@@ -188,7 +284,7 @@ inline const char* name(const Row& r){return r.id=="NbtAad"?"Android Auto":r.id.
 inline unsigned icon(const Row& r){return r.id=="NbtAad"?55002:55003;}
 inline std::string summary(const Row& r){
     return std::string(r.kind==4?"Adopted":r.kind==3?"Managed plugin":"Not managed")+
-        " | "+(r.enabled==1?"Enabled":r.enabled==0?"Disabled":"State unknown")+" | Version: "+r.version;
+        " | "+(r.enabled==1?"Enabled":r.enabled==0?"Disabled":"State unknown")+" | "+versionLabel(r);
 }
 inline const char* note(const Row& r){return r.enabled==2||r.autostart==2?"This setting cannot be read, so it stays locked.":
     "Enabled sends PluginLoad or PluginUnload. Plugin files stay in place.";}

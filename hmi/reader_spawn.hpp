@@ -35,9 +35,9 @@ inline int launch(int log,const char* parent,const char* request,pid_t& child){
 #endif
     close(input);if(rc)child=0;return rc;
 }
-inline int launchPlugin(int output,const char* parent,const char* id,bool unload,pid_t& child){
+inline int launchPluginAction(int output,const char* action,const char* parent,const char* argument,pid_t& child){
     child=0;int input=open("/dev/null",O_RDONLY);if(input<0)return errno;
-    char* args[]={(char*)"/fs/sda0/opt/nbtpm/nbtpm",(char*)"ui",unload?(char*)"plugin-unload":(char*)"plugin-load",(char*)parent,(char*)id,0};
+    char* args[]={(char*)"/fs/sda0/opt/nbtpm/nbtpm",(char*)"ui",(char*)action,(char*)parent,(char*)argument,0};
     char* env[]={(char*)"PATH=/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin",
         (char*)"LD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib",(char*)"LC_ALL=C",0};
     int rc=0;
@@ -60,6 +60,9 @@ inline int launchPlugin(int output,const char* parent,const char* id,bool unload
     }
 #endif
     close(input);if(rc)child=0;return rc;
+}
+inline int launchPlugin(int output,const char* parent,const char* id,bool unload,pid_t& child){
+    return launchPluginAction(output,unload?"plugin-unload":"plugin-load",parent,id,child);
 }
 }
 #endif

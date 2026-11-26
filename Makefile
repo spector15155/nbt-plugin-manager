@@ -1,6 +1,8 @@
 # Standalone project. HOST tests require a POSIX machine with g++ and OpenSSL development headers.
 QCC ?= qcc
 .NOTPARALLEL:
+.DEFAULT_GOAL := all
+build/ui-preview/NpmManager/libNpmManager.so build/lab/NpmManager/libNpmManager.so: hmi/agent_start.hpp
 CXXFLAGS = -O2 -Wall -D_QNX_SOURCE -march=armv7-a -mfpu=vfpv3 -mfloat-abi=softfp
 .PHONY: all resources test lab ui-preview
 all: build/nbtpm-inspect

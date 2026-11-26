@@ -5,6 +5,7 @@
 #include "../src/ui_catalog.hpp"
 namespace npmcompanion {
 struct RuntimeStatus {std::string firmware,storeDigest;unsigned seconds,hmiPid,mapping;bool mutations;RuntimeStatus():seconds(0),hmiPid(0),mapping(2),mutations(false){} };
+struct AgentState {bool installed,autostart;std::string message;AgentState():installed(false),autostart(false){} };
 class Runtime {
 public:
     virtual ~Runtime(){}
@@ -13,6 +14,8 @@ public:
     virtual void validateArchive(const OfferData& offer,const std::string& archive)=0;
     virtual std::string commit(const OfferData& offer,const std::string& archive)=0;
     virtual void stop()=0;
+    virtual std::string startSsh(){throw npm::Error("BT007","Update the Bluetooth agent to start SSH");}
+    virtual AgentState manageAgent(const std::string&){throw npm::Error("BT007","Installed agent management unavailable");}
 };
 class Session {
     std::string session;Inbox& inbox;Runtime& runtime;uint32_t previousRequest;
@@ -20,7 +23,7 @@ class Session {
 public:
     Session(const std::string& identity,Inbox& store,Runtime& operations):session(identity),inbox(store),runtime(operations),previousRequest(0){npm::need(operationId(identity),"BT001","Invalid session identity");}
     Frame dispatch(const Frame& frame){
-        npm::need(frame.flags==0 && frame.id>previousRequest && frame.type>=Status && frame.type<=Apply,"BT001","Unexpected or replayed request");previousRequest=frame.id;
+        npm::need(frame.flags==0 && frame.id>previousRequest && frame.type>=Status && frame.type<=AgentManage,"BT001","Unexpected or replayed request");previousRequest=frame.id;
         Writer out;out.number(0);out.text("OK");
         try{
             Reader in(frame.data);
@@ -46,6 +49,8 @@ public:
             }
             case Operation:{OfferData o=offer(in);in.end();out.text(inbox.state(o));break;}
             case Stop:in.end();runtime.stop();break;
+            case SshStart:in.end();out.text(runtime.startSsh());break;
+            case AgentManage:{std::string action=in.text(8);in.end();npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove","BT001","Unknown agent action");AgentState state=runtime.manageAgent(action);out.number(state.installed?1:0);out.number(state.autostart?1:0);out.text(state.message);break;}
             default:throw npm::Error("BT007","Management adapter unavailable for this operation");
             }
             return response(frame,out.data);

@@ -5,10 +5,10 @@
 
 namespace nbt_companion {
 
-// Generate a one-day P-256 self-signed server identity using the operating
+// Generate a P-256 self-signed server identity (one day by default) using the operating
 // system CSPRNG. Both outputs are PEM and remain caller-owned in-memory data.
 bool CreateServerIdentity(std::string& cert_pem, std::string& key_pem,
-                          std::string& error);
+                          std::string& error, unsigned validity_days = 1);
 
 // TLS 1.2 mutual-authenticated byte stream over an already-connected socket
 // (including QNX RFCOMM sockets). The server certificate and key, and the

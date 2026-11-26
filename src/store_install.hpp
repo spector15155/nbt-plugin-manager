@@ -22,6 +22,8 @@ private:
     Layout l; unsigned pid; uint64_t started; Inactive inactive;
     OperationLock* lock;
     std::string operation, source, plugin, tx, history, fp;
+    const char* const* baseline;
+    std::string oldAutostart[2];bool hadAutostart[2];
     std::string oldState[3]; bool fresh, current, begun, published, handed;
     StoreInstall(const StoreInstall&); StoreInstall& operator=(const StoreInstall&);
     std::string state(const char* n) const { return l.settingsRoot.file(n); }
@@ -53,7 +55,13 @@ private:
         for(unsigned i=0;i<9;++i){if(!exists(installed(i)))return false;trusted(installed(i),2*1024*1024);if(storeFileDigest(installed(i),i)!=storeHashes[i])return false;}return true;
     }
     void checkOld() const {
-        for(unsigned i=0;i<9;++i){trusted(installed(i),2*1024*1024);need(storeFileDigest(installed(i),i)==previousStoreHashes[i],"PM029","Only the exact reviewed baseline can be upgraded");}
+        const char* names[]={"store-autostart","store-autostart-attempt"};
+        for(unsigned i=0;i<2;++i){
+            std::string file=state(names[i]);path(file);
+            need(exists(file)==hadAutostart[i],"PM029","Store autostart changed during update");
+            if(hadAutostart[i])need(privateText(file,4096)==oldAutostart[i],"PM029","Store autostart changed during update");
+        }
+        for(unsigned i=0;i<9;++i){trusted(installed(i),2*1024*1024);need(storeFileDigest(installed(i),i)==baseline[i],"PM029","Only the exact reviewed baseline can be upgraded");}
     }
     void processCheck(){
         uint64_t dev=0,ino=0;struct stat s;
@@ -106,7 +114,7 @@ private:
             std::string file=folder+"/"+storeNames[i];trusted(file,2*1024*1024);struct stat s=regular(file,2*1024*1024);
             mode_t mode=previous?0600:((i==0 || (i>=5 && i<=7))?0755:(i==8?0600:0644));
             need((s.st_mode&07777)==mode,"PM029","Unexpected preparation permissions: "+file);
-            std::string digest=sha(file);bool matches=digest==(previous?previousStoreHashes[i]:storeHashes[i]);
+            std::string digest=sha(file);bool matches=digest==(previous?baseline[i]:storeHashes[i]);
             fprintf(stderr,"NBTPM-PREPARATION-1 file=%s size=%lu sha256=%s pinned=%u\n",file.c_str(),(unsigned long)s.st_size,digest.c_str(),unsigned(matches));
             need(matches,"PM029","Preparation copy differs from the pinned kit: "+file);
         }
@@ -129,7 +137,7 @@ private:
              previousOperation.size()==32 && previousOperation.find_first_not_of("0123456789abcdef")==std::string::npos && previousOperation!=operation,
              "PM029","Invalid previous installation intent");
         if(digest==storeKitDigest)return; // Same-kit failures retain the preparation-only rules.
-        need(digest==previousStoreHashes[8],"PM029","Previous installation intent belongs to an unsupported kit");
+        need(digest==baseline[8],"PM029","Previous installation intent belongs to an unsupported kit");
         need(saved=="NBTPM-STORE-INSTALL-1\n"+digest+"\n"+previousOperation+"\n","PM029","Previous installation intent format differs");
         OperationLock previousLock(l.settingsRoot);
         stopChecks();processCheck();checkOld();absent(history);absent(tx);
@@ -152,6 +160,8 @@ private:
             if(priorTrial){privateText(previousHistory+"/"+name,4096);expected.push_back(name);}
             else absent(previousHistory+"/"+name);
         }
+        const char* autostart[]={"previous-store-autostart","previous-store-autostart-attempt"};
+        for(unsigned i=0;i<2;++i)if(exists(previousHistory+"/"+autostart[i])){privateText(previousHistory+"/"+autostart[i],4096);expected.push_back(autostart[i]);}
         std::sort(expected.begin(),expected.end());
         need(entries(previousHistory)==expected,"PM029","Previous installation history is incomplete or has unexpected records");
         std::string destination=previousHistory+"/completed-install-attempt";absent(destination);
@@ -202,7 +212,7 @@ private:
         fprintf(stderr,"NBTPM-STORE-ABORT-1 archived=%s old_files_verified=1 application_readonly=1 staging_retained=%u\n",archive.c_str(),unsigned(retained));
     }
 public:
-    StoreInstall(const Layout& layout,const std::string& id,unsigned process,Inactive check):l(layout),pid(process),started(0),inactive(check),lock(0),operation(id),fresh(false),current(false),begun(false),published(false),handed(false){
+    StoreInstall(const Layout& layout,const std::string& id,unsigned process,Inactive check):l(layout),pid(process),started(0),inactive(check),lock(0),operation(id),baseline(previousStoreHashes),fresh(false),current(false),begun(false),published(false),handed(false){
         need(operation.size()==32 && operation.find_first_not_of("0123456789abcdef")==std::string::npos && pid>0 && inactive,"PM029","Invalid fixed installer identity");
         plugin=l.plugins+"/NpmManager";source=l.root+"/dev/shmem/npm-"+operation;
         tx=l.root+"/fs/sda0/opt/nbtpm-store-"+operation;
@@ -218,13 +228,18 @@ public:
         }
         staged();processCheck();stopChecks(true);absent(tx);
         fresh=!exists(plugin) && !exists(l.state);
-        if(!fresh)checkOld();
+        if(!fresh){
+            baseline=storeHashesForKit(verifiedStoreKit(l));
+            const char* names[]={"store-autostart","store-autostart-attempt"};
+            for(unsigned i=0;i<2;++i){std::string file=state(names[i]);path(file);hadAutostart[i]=exists(file);if(hadAutostart[i])oldAutostart[i]=privateText(file,4096);}
+            checkOld();
+        }
         need(exists(l.plugins+"/NbtAad/NbtAad.manifest"),"PM029","Reviewed NbtAad layout required");
         const char* markers[]={"boot-trial","boot-attempt","hmi-attempt"};
         if(fresh){for(unsigned i=0;i<3;++i)absent(state(markers[i]));absent(state("registered-start-attempt"));absent(l.configPath());}
         else {
             for(unsigned i=0;i<3;++i)oldState[i]=privateText(state(markers[i]),4096);
-            need(oldState[0]==fp+"\n"+std::string(previousStoreHashes[1])+"\n"+previousStoreHashes[0]+"\n" && oldState[2]==fp+"\n","PM029","Previous native trial identity differs");
+            need(oldState[0]==fp+"\n"+std::string(baseline[1])+"\n"+baseline[0]+"\n" && oldState[2]==fp+"\n","PM029","Previous native trial identity differs");
             std::istringstream previous(oldState[1]);std::string magic,previousFp,extra;long issued=0;
             need(bool(previous>>magic>>previousFp>>issued) && !(previous>>extra) && magic=="NBTPM-BOOT-ATTEMPT-1" && previousFp==fp && issued>0 && issued<=2147483647L && issued<=(long)time(NULL),"PM029","Previous checkpoint identity differs");
             need(privateText(l.configPath(),4096)=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM029","Unexpected device profile");
@@ -274,6 +289,16 @@ public:
         need(unlink(state("volume-uncertain").c_str())==0,"PM029","Read-only publication is unconfirmed");sync();published=true;journal("files-installed");
         if(fresh)writeNew(l.configPath(),"NBTPM-DEVICE-1 "+fp+" deny-local-packages\n");
         else for(unsigned i=0;i<3;++i){need(privateText(state(markers[i]),4096)==oldState[i],"PM029","Trial changed before archival");need(fileRename(state(markers[i]),history+"/previous-"+markers[i])==0,"PM029","Cannot archive previous trial");}
+        // New files ship with autostart off. Preserve the old version's grant
+        // and attempt together so explicit enable can create a matching pair.
+        if(!fresh){
+            const char* names[]={"store-autostart","store-autostart-attempt"};
+            for(unsigned i=0;i<2;++i)if(hadAutostart[i]){
+                need(privateText(state(names[i]),4096)==oldAutostart[i],"PM029","Autostart changed before archival");
+                need(fileRename(state(names[i]),history+"/previous-"+names[i])==0,"PM029","Cannot preserve previous autostart state");
+            }
+            sync();
+        }
         writeNew(state("boot-trial"),fp+"\n"+storeHashes[1]+"\n"+storeHashes[0]+"\n");
         long now=(long)time(NULL);need(now>0 && now<=2147483647L,"PM029","Invalid trial clock");
         std::ostringstream checkpoint,arm;checkpoint<<"NBTPM-BOOT-ATTEMPT-1 "<<fp<<" "<<now<<"\n";arm<<"NBTPM-HMI-1 "<<fp<<" "<<now<<"\n";

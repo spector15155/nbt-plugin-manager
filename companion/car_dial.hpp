@@ -82,10 +82,20 @@ inline bool sameStoreService(const std::string& listed) {
     return !key.empty() && key == serviceKey(kStoreServiceUuid);
 }
 
-// The list entry the stack itself used, or empty. ServiceConnect must send that entry.
+// Prefer the list entry reported by the stack, which may be the name or UUID.
 inline std::string matchingService(const std::vector<std::string>& names) {
     for (size_t i = 0; i < names.size(); ++i)
         if (sameStoreService(names[i])) return names[i];
+    return std::string();
+}
+
+// The service list may omit Android's app-specific record. Limit unlisted
+// attempts to a single connected phone and the store's registered service.
+inline std::string serviceToDial(const std::vector<std::string>& names, size_t phones,
+                                 uint64_t now, uint64_t nextDirectDial) {
+    std::string listed = matchingService(names);
+    if (!listed.empty()) return listed;
+    if (phones == 1 && now >= nextDirectDial) return kStoreServiceName;
     return std::string();
 }
 
@@ -184,7 +194,7 @@ inline bool parseServiceNames(const uint8_t* p, uint32_t n, std::string* address
     DialReader r(p, n);
     uint32_t error = r.u32();
     if (!r.ok()) return false;
-    if (error != 0 && r.left() == 0) return true;
+    if (error != 0) return false;
     *address = colonAddress(r.str());
     return r.ok() && !address->empty() && readNameList(r, names);
 }
@@ -226,6 +236,12 @@ inline int carDialSelfCheck() {
     std::vector<std::string> listed;
     if (!parseServiceNames(&payload[0], uint32_t(payload.size()), &address, &listed)) return 7;
     if (address != "AA:BB:CC:DD:EE:FF" || matchingService(listed) != "F861B20A-C7B1-4CF3-8908-59B049A1B8D0") return 8;
+    if (serviceToDial(listed, 2, 1, 100) != listed[0]) return 9;
+    std::vector<std::string> missing(17, "GATT");
+    if (serviceToDial(missing, 1, 100, 100) != kStoreServiceName) return 10;
+    if (!serviceToDial(missing, 1, 99, 100).empty()) return 11;
+    if (!serviceToDial(missing, 0, 100, 100).empty() ||
+        !serviceToDial(missing, 2, 100, 100).empty()) return 12;
     return 0;
 }
 

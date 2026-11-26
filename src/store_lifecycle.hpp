@@ -22,6 +22,8 @@ inline std::string storeReceiptArtifacts(const Layout& l,const std::string& oper
         std::vector<std::string> names=entries(history),allowed;const char* phases[]={"preparing","prepared","publishing","files-installed","trial-issued","load-intent"};
         for(unsigned i=0;i<6;++i)allowed.push_back(phases[i]);
         const char* previous[]={"previous-boot-trial","previous-boot-attempt","previous-hmi-attempt"};for(unsigned i=0;i<3;++i)allowed.push_back(previous[i]);
+        const char* retired[]={"previous-store-autostart","previous-store-autostart-attempt"};
+        for(unsigned i=0;i<2;++i){allowed.push_back(retired[i]);if(exists(history+"/"+retired[i]))privateStoreText(history+"/"+retired[i]);}
         bool complete=true;for(size_t i=0;i<names.size();++i)if(std::find(allowed.begin(),allowed.end(),names[i])==allowed.end())complete=false;
         std::string owner;
         for(unsigned i=0;i<6 && complete;++i){
@@ -130,7 +132,7 @@ public:
             // Only the nine verified program files are deleted. Other metadata
             // in the helper directory stays in the detached archive.
             for(unsigned i=0;i<9;++i){std::string file=(i<5?pluginBackup:helperBackup)+"/"+storeNames[i];owned(file);
-                need(storeFileDigest(file,i)==(kit==storeKitDigest?storeHashes[i]:previousStoreHashes[i]),"PM036","Detached store file changed");
+                need(storeFileDigest(file,i)==storeHashesForKit(kit)[i],"PM036","Detached store file changed");
                 need(unlink(file.c_str())==0,"PM036","Cannot delete detached store file");}
             need(rmdir(pluginBackup.c_str())==0,"PM036","Store folder cleanup incomplete");
             if(entries(helperBackup).empty())need(rmdir(helperBackup.c_str())==0,"PM036","Helper folder cleanup incomplete");

@@ -67,8 +67,9 @@ bool SetError(std::string* error, const std::string& value) {
 } // namespace
 
 bool CreateServerIdentity(std::string& cert_pem, std::string& key_pem,
-                          std::string& error) {
+                          std::string& error, unsigned validity_days) {
     cert_pem.clear(); key_pem.clear(); error.clear();
+    if(validity_days<1 || validity_days>3650)return SetError(&error,"invalid identity lifetime");
     RandomSource random;
     if (random.fd < 0) return SetError(&error, "cannot open /dev/urandom");
 
@@ -92,8 +93,8 @@ bool CreateServerIdentity(std::string& cert_pem, std::string& key_pem,
     char not_before[16], not_after[16];
     time_t now = time(NULL);
     if (rc == 0 && (now == static_cast<time_t>(-1) ||
-                    !FormatTime(now - 60, not_before) ||
-                    !FormatTime(now + 86400, not_after))) rc = -1;
+                    !FormatTime(now - 15 * 60, not_before) ||
+                    !FormatTime(now + static_cast<time_t>(validity_days)*86400, not_after))) rc = -1;
     if (rc == 0) {
         mbedtls_x509write_crt_set_version(&cert, MBEDTLS_X509_CRT_VERSION_3);
         mbedtls_x509write_crt_set_md_alg(&cert, MBEDTLS_MD_SHA256);

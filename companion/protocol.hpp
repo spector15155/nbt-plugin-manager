@@ -5,7 +5,7 @@
 #include <stdint.h>
 namespace npmcompanion {
 enum { MaxFrame=65536, MaxChunk=32768, MaxArchive=32*1024*1024, HeaderSize=20 };
-enum Command { Status=1, Inventory=2, Offer=3, Chunk=4, Verify=5, Commit=6, Operation=7, Stop=8, Plan=9, Apply=10 };
+enum Command { Status=1, Inventory=2, Offer=3, Chunk=4, Verify=5, Commit=6, Operation=7, Stop=8, Plan=9, Apply=10, SshStart=11, AgentManage=12 };
 enum { Response=1, Failure=2 };
 inline bool operationId(const std::string& id){return id.size()==32 && id.find_first_not_of("0123456789abcdef")==std::string::npos;}
 inline uint32_t be32(const unsigned char* p){return uint32_t(p[0])<<24|uint32_t(p[1])<<16|uint32_t(p[2])<<8|p[3];}
@@ -28,7 +28,7 @@ struct Frame {unsigned type,flags;uint32_t id;std::string data;Frame():type(0),f
 inline Frame header(const std::string& h){
     npm::need(h.size()==HeaderSize && h.substr(0,8)=="NBTPMB01","BT001","Invalid protocol header");
     const unsigned char* p=(const unsigned char*)h.data();Frame f;f.type=p[8]*256U+p[9];f.flags=p[10]*256U+p[11];f.id=be32(p+12);
-    npm::need(f.type>=Status && f.type<=Apply && f.id && f.flags<=3 && !(f.flags==Failure),"BT001","Invalid frame kind or request ID");
+    npm::need(f.type>=Status && f.type<=AgentManage && f.id && f.flags<=3 && !(f.flags==Failure),"BT001","Invalid frame kind or request ID");
     uint32_t size=be32(p+16);npm::need(size<=MaxFrame,"BT001","Frame allocation refused");return f;
 }
 inline std::string encode(const Frame& f){

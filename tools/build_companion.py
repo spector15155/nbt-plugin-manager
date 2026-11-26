@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the explicit no-autostart debug agent and APK-pinned RAM asset."""
+"""Build the temporary and installed Bluetooth agent bundled in the APK."""
 from pathlib import Path
 import argparse,hashlib,os,subprocess,struct
 ROOT=Path(__file__).resolve().parents[1]
@@ -28,9 +28,9 @@ def main():
         print('Built temporary agent:',output,'(pass --android-root to export APK assets)');return
     assets=args.android_root/'app/src/main/assets/companion';assets.mkdir(parents=True,exist_ok=True)
     (assets/'agent.bin').write_bytes(raw)
-    (assets/'metadata.properties').write_text('NBTPM-COMPANION-ASSET-1\nversion=0.1.0-dev\nsha256='+hashlib.sha256(raw).hexdigest()+'\nsize='+str(len(raw))+'\ninstaller.sha256='+digest+'\nservice.uuid=f861b20a-c7b1-4cf3-8908-59b049a1b8d0\nmax.lease.seconds=1800\n',encoding='ascii',newline='\n')
+    (assets/'metadata.properties').write_text('NBTPM-COMPANION-ASSET-1\nversion=0.2.2-dev\nsha256='+hashlib.sha256(raw).hexdigest()+'\nsize='+str(len(raw))+'\ninstaller.sha256='+digest+'\nservice.uuid=f861b20a-c7b1-4cf3-8908-59b049a1b8d0\nmax.lease.seconds=1800\ninstalled.enrollment=true\n',encoding='ascii',newline='\n')
     sources=list((ROOT/'build/companion-tls').glob('**/mbedtls-3.6.7/LICENSE'))
     if not sources:raise RuntimeError('Mbed TLS license missing; no redistributable agent asset')
     (assets/'MBEDTLS-LICENSE.txt').write_bytes(sources[0].read_bytes())
-    print('Temporary companion asset:',len(raw),hashlib.sha256(raw).hexdigest())
+    print('Bluetooth companion asset:',len(raw),hashlib.sha256(raw).hexdigest())
 if __name__=='__main__':main()

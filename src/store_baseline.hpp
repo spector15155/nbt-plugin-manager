@@ -6,19 +6,32 @@
 #include "store_manifest.hpp"
 namespace npm {
 const char* const previousStoreHashes[]={"5e1c76788e4d2ed76b9178e43d1a778e653ad9efd908d127c657de98ee7593d0","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094","bb61afd73102eaaa311066d851938ea3de08a12783d6aee01dc74349d2ea1218","f5a7b7f512914b4e2ae3875a0239bd1c13a1fe5921ff124944435cfa5f0d18fe","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945","778d21bd739daab647d7b7a668c1fa9e8e91fa6765cc298d86b6cfbe99899364","9944a35072fb8014ff6f99bf06d78d257a11267297622c643d9530c8a4fb2dc4","fbe45b572c0b09aa44898bde29dbd6f34ff02cac19f8f9dbb5639b647cf9f00b","23c486a6458ed0463fc752df8f4d71fa60b3d72fd19c866743ce7388bcf34617"};
+// Exact store 0.1.7 shipped in NBT Store APK 0.16.5-dev.
+const char* const recentStoreHashes[]={"64d6efe0e9be17a0918492aca0893cb1dc7bb4dfb3d51d039bf2134126da092b","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094","3314c5e130444f3f2525fce2df93a18a1e96c50c6a2c7e88f2c996f3ed9ed326","353c8877dcb5fd83320a66499ea181dd2db8fb844f3bbca4be3c7493464cae4e","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945","2aefbf9f76106c9585245b20ceb1437cf7d46b7bd59f651e0a76008e31dccd1e","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd","50ddb8224c964aacee770907e50e99ba8d4336c51ffd2c2d2b1d007c3070cfc4","44769b7356ad5c9e2500e7a591bea981cdea8c18ff65ea54edd154082843d5d3"};
+// Exact 0.1.8 kit shipped in NBT Store 0.17.0 and 0.17.1.
+const char* const release018StoreHashes[]={"526d76069c88c25a06b0cdd44250a2d0d0363543f613380c8a958d4574b57453","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094","3314c5e130444f3f2525fce2df93a18a1e96c50c6a2c7e88f2c996f3ed9ed326","353c8877dcb5fd83320a66499ea181dd2db8fb844f3bbca4be3c7493464cae4e","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945","2aefbf9f76106c9585245b20ceb1437cf7d46b7bd59f651e0a76008e31dccd1e","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd","50ddb8224c964aacee770907e50e99ba8d4336c51ffd2c2d2b1d007c3070cfc4","5311f88a2a472405c78dff6a35c7742ff273b17e74ca21490acaa478bed8d572"};
+inline const char* const* storeHashesForKit(const std::string& kit){
+    if(kit==storeKitDigest)return storeHashes;
+    if(kit==previousStoreHashes[8])return previousStoreHashes;
+    if(kit==recentStoreHashes[8])return recentStoreHashes;
+    if(kit==release018StoreHashes[8])return release018StoreHashes;
+    need(false,"PM030","Unknown store kit");return 0;
+}
 inline std::string fixedStorePath(const Layout& l,unsigned i){
     need(i<9,"PM030","Unknown store file");
     return i<5?l.plugins+"/NpmManager/"+storeNames[i]:l.state+"/"+storeNames[i];
 }
 inline std::string verifiedStoreKit(const Layout& l){
-    bool old=true,current=true;
+    bool old=true,recent=true,release018=true,current=true;
     for(unsigned i=0;i<9;++i){
         std::string p=fixedStorePath(l,i);path(p);struct stat s=regular(p,2*1024*1024);
         need(s.st_uid==geteuid() && s.st_nlink==1 && !(s.st_mode&07022),"PM030","Unsafe store file");
-        std::string digest=storeFileDigest(p,i);old=old && digest==previousStoreHashes[i];current=current && digest==storeHashes[i];
+        std::string digest=storeFileDigest(p,i);old=old && digest==previousStoreHashes[i];recent=recent && digest==recentStoreHashes[i];release018=release018 && digest==release018StoreHashes[i];current=current && digest==storeHashes[i];
     }
-    need(old || current,"PM030","Store does not match a pinned old/new kit");
-    return current?storeKitDigest:previousStoreHashes[8];
+    need(old || recent || release018 || current,"PM030","Store does not match a pinned old/new kit");
+    if(current)return storeKitDigest;
+    if(release018)return release018StoreHashes[8];
+    return recent?recentStoreHashes[8]:previousStoreHashes[8];
 }
 }
 #endif

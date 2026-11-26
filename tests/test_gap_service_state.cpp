@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "../companion/gap_service_state.hpp"
+#include "../companion/car_dial.hpp"
 
 #include <assert.h>
 #include <stdio.h>
@@ -116,6 +117,7 @@ static void longInitialWindowAndRearm() {
 }
 
 int main() {
+    assert(npm_companion::carDialSelfCheck() == 0);
     successfulCorrelation(); expectedPhoneAndUuidCase(); otherTrafficStaysUp(); invalidInputsAndTimeouts(); longInitialWindowAndRearm();
     puts("gap service state tests passed");
     return 0;
