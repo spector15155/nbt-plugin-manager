@@ -17,6 +17,7 @@
 #include "../hmi/approved_profiles.hpp"
 #include <sys/utsname.h>
 #include <signal.h>
+#include <poll.h>
 
 namespace {
 volatile sig_atomic_t stopped=0;
@@ -101,6 +102,22 @@ bool readExact(nbt_companion::TlsStream& stream,void* buffer,unsigned length,uin
 bool writeExact(nbt_companion::TlsStream& stream,const std::string& data){
     unsigned done=0;while(done<data.size()){int n=stream.Write(data.data()+done,int(std::min(size_t(16384),data.size()-done)),1000);if(n<=0)return false;done+=unsigned(n);}return true;
 }
+bool readKnock(int fd){
+    const char* expected=npm_companion::kKnock;
+    size_t received=0,length=sizeof(npm_companion::kKnock)-1;
+    uint64_t deadline=npmcompanion::nowMs()+1000;
+    while(!stopped && received<length && npmcompanion::nowMs()<deadline){
+        struct pollfd p={fd,POLLIN,0};
+        if(poll(&p,1,100)<=0)continue;
+        char bytes[sizeof(npm_companion::kKnock)];
+        ssize_t count=read(fd,bytes,length-received);
+        if(count<0 && (errno==EAGAIN || errno==EINTR))continue;
+        if(count<=0 || memcmp(bytes,expected+received,size_t(count))!=0)return false;
+        received+=size_t(count);
+    }
+    return received==length;
+}
+
 int serve(const std::string& session,const std::string& pin,unsigned ttl,bool persistent=false){
     npm::Layout layout;std::string fp=npm::deviceFingerprint(layout);npm::need(npmApprovedHmiProfile(fp),"BT010","Unreviewed HU firmware");
     npm::need(npm::sha("/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8")=="adec5e17c4f4f4826de2eeee2aa2f3c5bf27de7e8edc3e107b79fa2ca6a88c10","BT010","Unreviewed DSI library");
@@ -116,7 +133,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
     npm::need(gap.start(guard),"BT010",gap.lastError());uint64_t expires=persistent?~uint64_t(0):npmcompanion::nowMs()+ttl*1000ULL,readyDeadline=npmcompanion::nowMs()+15000;
     while(!gap.registered() && !stopped && npmcompanion::nowMs()<readyDeadline){npm::need(gap.state()!=npm_companion::Failed,"BT010",gap.lastError());usleep(100000);}
     npm::need(gap.registered() && !stopped,"BT010","Bluetooth service registration did not complete");
-    publish(session,ttl,"waiting","Android Auto may stay connected; the car dials the phone when the serial link is held",persistent && npm::exists(prefix+"-status"));
+    publish(session,ttl,"waiting","Waiting for the enrolled phone to signal readiness",persistent && npm::exists(prefix+"-status"));
     Backend runtime(fp,expires,persistent);npmcompanion::Inbox inbox(layout,session);npm_companion::Candidate candidate;
     unsigned connections=0;
     while(!stopped && npmcompanion::nowMs()<expires && (persistent || connections<8)){
@@ -127,11 +144,26 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         npm::need(gap.state()!=npm_companion::Failed,"BT010",gap.lastError());
       }
       if(!found || stopped)break;
-      ++connections;
       {
-        struct stat before;npm::need(lstat(candidate.node.path.c_str(),&before)==0 && uint64_t(before.st_dev)==candidate.node.device && uint64_t(before.st_ino)==candidate.node.inode && S_ISCHR(before.st_mode),"BT010","Bluetooth candidate changed");
-        int fd=open(candidate.node.path.c_str(),O_RDWR|O_NONBLOCK);npm::need(fd>=0,"BT010","Cannot open uniquely correlated Bluetooth node");
-        struct stat opened;if(fstat(fd,&opened)!=0 || opened.st_dev!=before.st_dev || opened.st_ino!=before.st_ino){close(fd);throw npm::Error("BT010","Bluetooth descriptor identity differs");}
+        const bool inbound=candidate.node.path!=npm_companion::kCarDialNode;
+        struct stat before,opened;
+        bool same=lstat(candidate.node.path.c_str(),&before)==0 && uint64_t(before.st_dev)==candidate.node.device &&
+                  uint64_t(before.st_ino)==candidate.node.inode && S_ISCHR(before.st_mode);
+        int fd=same?open(candidate.node.path.c_str(),O_RDWR|O_NONBLOCK):-1;
+        if(fd<0 || fstat(fd,&opened)!=0 || opened.st_dev!=before.st_dev || opened.st_ino!=before.st_ino){
+            if(fd>=0)close(fd);
+            if(inbound)gap.finishPhoneLink(candidate,false);
+            else gap.releaseCarLink();
+            fprintf(stderr,"Bluetooth node went away before it could be opened\n");
+            continue;
+        }
+        if(inbound){
+            bool knocked=readKnock(fd);
+            close(fd);
+            gap.finishPhoneLink(candidate,knocked);
+            continue;
+        }
+        ++connections;
         nbt_companion::TlsStream stream;
         bool authenticated=stream.OpenServerPem(fd,certificate,key,client,pin,15000);
         try{if(authenticated){
@@ -149,19 +181,8 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         stream.Close();npm::need(close(fd)==0,"BT010","Bluetooth stream close unconfirmed");
         if((!authenticated && !persistent) || stopped || npmcompanion::nowMs()>=expires)break;
       }
-      // A car-opened node is separate from the link Android Auto holds. A phone-opened node
-      // is reused only after that new node is gone.
-      if(candidate.node.path=="/dev/nbtstore"){
-        gap.releaseCarLink();
-        publish(session,persistent?0:unsigned((expires-npmcompanion::nowMs())/1000),"waiting","Car link closed; Android Auto may stay connected",true);
-      }else{
-        uint64_t clearDeadline=std::min(expires,npmcompanion::nowMs()+5000);bool clear=false;
-        while(!stopped && npmcompanion::nowMs()<clearDeadline){clear=gap.settledNodes();if(clear)break;usleep(100000);}
-        npm::need(clear,"BT010","Bluetooth node remained after disconnect; no reconnect attempted");
-        npm_companion::RearmGuard again;again.nbtAadAbsent=true;again.previousStreamClosed=true;again.expectedPhoneAddress=candidate.address;
-        npm::need(gap.rearm(again),"BT010",gap.lastError());
-        publish(session,persistent?0:unsigned((expires-npmcompanion::nowMs())/1000),"waiting","Reconnect the same enrolled phone within 30 seconds",true);
-      }
+      gap.releaseCarLink();
+      publish(session,persistent?0:unsigned((expires-npmcompanion::nowMs())/1000),"waiting","Car link closed; waiting for another readiness signal",true);
     }
     gap.stop();publish(session,0,"stopped",persistent?"Installed agent stopped for this HU session":"Debug agent stopped; no autostart",true);return 0;
 }

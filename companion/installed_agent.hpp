@@ -56,7 +56,12 @@ inline unsigned agentLockPid(const npm::Layout& l){
 }
 inline AgentConfig installAgent(const npm::Layout& l,const std::string& executable,const AgentConfig& c,const std::string& client,const std::string& certificate,const std::string& key){
     std::string home=agentHome(l);npm::path(home,true);
-    if(npm::exists(home)){AgentConfig old=installedAgent(l);npm::need(old.pin==c.pin && old.digest==c.digest,"BT011","A different agent or phone is installed. Remove the installed agent before replacing it");return old;}
+    if(npm::exists(home)){
+        AgentConfig old=installedAgent(l);
+        npm::need(old.pin==c.pin,"BT011","An agent enrolled to a different phone is installed. Remove it explicitly to enroll this phone");
+        npm::need(old.digest==c.digest,"BT012","The enrolled phone matches and the installed agent needs an update");
+        return old;
+    }
     npm::need(!agentLockPid(l),"BT011","Stop the current Bluetooth agent before installation");
     npm::need(c.session.size()==32 && npm::hex(c.pin) && npm::hex(c.firmware) && npm::hex(c.digest) && npm::sha(executable,8*1024*1024)==c.digest,"BT011","Invalid agent installation");
     npm::need(!client.empty() && client.size()<=32768 && !certificate.empty() && certificate.size()<=32768 && !key.empty() && key.size()<=32768,"BT011","Invalid enrollment data");

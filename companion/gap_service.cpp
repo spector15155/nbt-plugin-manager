@@ -21,10 +21,10 @@ namespace {
 const char kGapIface[] = "SGBluetoothGap";
 const char kGapRole[] = "BSS_GAP";
 const int kGapMajor = 35, kGapMinor = 0;
-const uint64_t kDirectDialIntervalMs = 30000;
+const uint64_t kDialCooldownMs = 4000;
 const uint32_t kRegister = 0x2e, kDeregister = 0x2f;
 const uint32_t kRegisterResponse = 0x80000043, kDeregisterResponse = 0x80000044;
-const uint32_t kMaxPayload = 16384, kMaxString = 240, kLeaseTimeoutMs = 30000;
+const uint32_t kMaxPayload = 16384;
 
 uint64_t monotonicMs() {
     struct timespec ts;
@@ -32,24 +32,13 @@ uint64_t monotonicMs() {
     return uint64_t(ts.tv_sec) * 1000 + uint64_t(ts.tv_nsec / 1000000);
 }
 
-bool parseString(const uint8_t* p, uint32_t len, uint32_t& offset, std::string& out) {
-    if (!p || offset > len || len - offset < 4) return false;
-    uint32_t n = uint32_t(p[offset]) | uint32_t(p[offset + 1]) << 8 |
-                 uint32_t(p[offset + 2]) << 16 | uint32_t(p[offset + 3]) << 24;
-    offset += 4;
-    if (!n || n > kMaxString || n > len - offset || p[offset + n - 1] != 0) return false;
-    out.assign(reinterpret_cast<const char*>(p + offset), n - 1);
-    offset += n;
-    while (offset & 3) { if (offset >= len || p[offset] != 0) return false; ++offset; }
-    return true;
-}
-
-bool parseAddressService(const uint8_t* p, uint32_t len, uint32_t id,
-                         std::string& address, std::string& service) {
-    uint32_t off = 0;
-    std::string name;
-    if (id == kGapServiceRequest && !parseString(p, len, off, name)) return false;
-    return parseString(p, len, off, address) && parseString(p, len, off, service) && off == len;
+bool parseAddressService(const uint8_t* p,uint32_t len,uint32_t id,
+                         std::string& address,std::string& service) {
+    DialReader read(p,len);
+    if(id==kGapServiceRequest)read.str();
+    address=read.str();
+    service=read.str();
+    return read.ok() && read.left()==0 && !colonAddress(address).empty() && !service.empty();
 }
 
 bool deviceNodes(std::vector<NodeIdentity>& out, std::string& error) {
@@ -204,68 +193,42 @@ struct GapService::Impl {
     bool deregisterDone;
     uint32_t deregisterError;
     std::string error;
-    enum DialPhase { DialIdle, DialDevices, DialList, DialConnect, DialNode };
+    enum DialPhase { DialIdle, DialDevices, DialConnect, DialNode };
     DialPhase dialPhase;
-    std::vector<SeenPhone> dialPhones;
-    size_t dialAt;
-    std::string dialAddress;
-    std::string dialService;
-    uint64_t dialNotBefore;
-    uint64_t nextDirectDial;
-    bool directDial;
-    bool dialHanded;
-    bool dialBusy;
+    std::string dialAddress, dunAddress;
+    uint64_t dialNotBefore, knockUntil, nextDial, dunUntil;
+    bool dialHanded, dialBusy;
     Impl() : client(NULL), cleanupClient(NULL), registered(false), registrationAttempted(false), registrationComplete(false),
-        deregisterDone(false), deregisterError(0xffffffffu), dialPhase(DialIdle), dialAt(0), dialNotBefore(0), nextDirectDial(0), directDial(false), dialHanded(false), dialBusy(false) {
+        deregisterDone(false), deregisterError(0xffffffffu), dialPhase(DialIdle), dialNotBefore(0), knockUntil(0),
+        nextDial(0), dunUntil(0), dialHanded(false), dialBusy(false) {
         pthread_mutex_init(&mutex, NULL);
     }
     ~Impl() { pthread_mutex_destroy(&mutex); }
 
+    void queueDial(const std::string& address, uint64_t now, const char* source) {
+        if(!registered || state.state()==Stopping || state.state()==Stopped ||
+           dialHanded || dialBusy || dialPhase!=DialIdle || now<nextDial)return;
+        std::string peer=colonAddress(address);
+        if(peer.empty() || (knockUntil && now<knockUntil))return;
+        dialAddress=peer;
+        dialNotBefore=now+700;
+        knockUntil=now+kKnockWindowMs;
+        printf("[GapService] readiness signal received (%s)\n",source);
+        fflush(stdout);
+    }
+
     bool onCarMessage(uint32_t type, uint32_t id, const uint8_t* payload, uint32_t len) {
-        bool listReply = type == 0x200 && id == kRspDeviceListGet;
-        bool listInform = (type == 0x204 || type == 0x200) && id == kInfDeviceListChanged;
-        if (listReply || listInform) {
-            if (dialPhase != DialDevices && dialPhase != DialIdle) return true;
+        if (type == 0x200 && id == kRspDeviceListGet) {
+            if (dialPhase != DialDevices || !dialBusy) return true;
             std::vector<SeenPhone> phones;
-            if (!parsePhones(payload, len, listReply, &phones)) {
-                printf("[GapService] device list was not readable\n"); fflush(stdout);
-                dialBusy = false; dialPhase = DialIdle; dialNotBefore = monotonicMs() + 3000; return true;
-            }
-            dialPhones = phones; dialAt = 0; dialBusy = false;
-            dialPhase = phones.empty() ? DialIdle : DialList;
-            dialNotBefore = phones.empty() ? monotonicMs() + 3000 : 0;
-            printf("[GapService] connected phones=%u\n", unsigned(phones.size())); fflush(stdout);
-            return true;
-        }
-        if (type == 0x200 && id == kRspServiceListQuery) {
-            if (dialPhase != DialList || !dialBusy) return true;
-            std::string address;
-            std::vector<std::string> names;
-            bool parsed = parseServiceNames(payload, len, &address, &names);
-            if (parsed && !address.empty() && address != dialAddress) return true;
-            uint64_t now = monotonicMs();
-            if (parsed && address == dialAddress) {
-                std::string token = serviceToDial(names, dialPhones.size(), now, nextDirectDial);
-                if (!token.empty()) {
-                    dialService = token;
-                    directDial = !listsStoreService(names);
-                    dialBusy = false;
-                    dialPhase = DialConnect;
-                    dialNotBefore = 0;
-                    printf(directDial ? "[GapService] service omitted from list; trying registered %s\n"
-                                      : "[GapService] phone lists %s\n", token.c_str());
-                    fflush(stdout);
-                    return true;
-                }
-            }
-            dialBusy = false;
-            if (!parsed) printf("[GapService] service list was not readable\n");
-            else printf("[GapService] store service not listed (%u: %.180s)\n", unsigned(names.size()), shownServices(names).c_str());
-            fflush(stdout);
-            if (dialAt + 1 < dialPhones.size()) {
-                dialAt++; dialPhase = DialList; dialNotBefore = 0;
-            } else {
-                dialPhase = DialIdle; dialNotBefore = monotonicMs() + 3000;
+            bool eligible=parsePhones(payload,len,true,&phones) && isConnectedPhone(phones,dialAddress);
+            dialBusy=false;
+            dialPhase=eligible?DialConnect:DialIdle;
+            dialNotBefore=0;
+            if(!eligible){
+                knockUntil=0;
+                printf("[GapService] readiness signal ignored: phone is not connected with a pairing key\n");
+                fflush(stdout);
             }
             return true;
         }
@@ -280,7 +243,7 @@ struct GapService::Impl {
                 printf("[GapService] car dial accepted\n"); fflush(stdout);
             } else {
                 printf("[GapService] car dial refused error=%u\n", error); fflush(stdout);
-                dialPhase = DialIdle; dialNotBefore = monotonicMs() + 5000;
+                dialPhase = DialIdle; knockUntil = 0;
             }
             return true;
         }
@@ -301,7 +264,6 @@ struct GapService::Impl {
         self->registrationAttempted = true;
         pthread_mutex_unlock(&self->mutex);
         for (uint32_t id = kGapServiceRequest; id <= kGapServiceRequestError; ++id) c->notify(id);
-        c->notify(kInfDeviceListChanged);
         std::vector<uint8_t> p;
         Client::putString(p, kDebugServiceName); Client::putString(p, kDebugServiceUuid);
         Client::putString(p, kDebugServiceUuid); Client::putU32(p, 0);
@@ -351,9 +313,22 @@ struct GapService::Impl {
             }
         } else if (type == 0x204 && (id == kGapServiceRequest || id == kGapServiceRequestComplete || id == kGapServiceRequestError)) {
             std::string address, service;
-            if (!parseAddressService(payload, len, id, address, service) || !isDebugService(service)) {
-                printf("[GapService] ignored service event id=0x%x\n", id); fflush(stdout);
-            } else if (!self->state.event(id, address, service, monotonicMs())) self->error = self->state.error();
+            if(parseAddressService(payload,len,id,address,service)){
+                uint64_t now=monotonicMs();
+                if(isDebugService(service)){
+                    if(!self->state.event(id,address,service,now))self->error=self->state.error();
+                }else if(service=="DUN" || serviceKey(service)=="0000110300001000800000805f9b34fb"){
+                    // Passive alternative when a phone-opened serial node is busy.
+                    // Let the stock Bluetooth stack finish its own DUN request.
+                    std::string peer=colonAddress(address);
+                    if(id==kGapServiceRequest && !peer.empty() && now>=self->dunUntil){
+                        self->dunAddress=peer;self->dunUntil=now+4000;
+                    }else if(id!=kGapServiceRequest && peer==self->dunAddress){
+                        if(id==kGapServiceRequestError && now<self->dunUntil)self->queueDial(peer,now,"DUN request closed");
+                        self->dunAddress.clear();self->dunUntil=0;
+                    }
+                }
+            }
         } else if (self->onCarMessage(type, id, payload, len)) {
         } else if (type == 0x202 || type == 0x204 || type == 0x200) {
             printf("[GapService] ignored GAP message type=0x%x id=0x%x len=%u\n", type, id, len);
@@ -428,8 +403,8 @@ bool GapService::nextCandidate(Candidate& candidate, int timeoutMs) {
             }
             for (size_t i = 0; i < now.size(); ++i) if (now[i] == candidate.node) still = true;
             if (!still) {
-                pthread_mutex_lock(&impl_->mutex); impl_->state.fail("candidate node disappeared or changed before handoff");
-                impl_->error = impl_->state.error(); pthread_mutex_unlock(&impl_->mutex); return false;
+                pthread_mutex_lock(&impl_->mutex); impl_->state.discardCandidate();
+                pthread_mutex_unlock(&impl_->mutex); return false;
             }
             return true;
         }
@@ -532,7 +507,14 @@ void GapService::releaseCarLink() {
     impl_->dialHanded = false;
     impl_->dialBusy = false;
     impl_->dialPhase = Impl::DialIdle;
-    impl_->dialNotBefore = monotonicMs() + 2000;
+    impl_->knockUntil = 0;
+    pthread_mutex_unlock(&impl_->mutex);
+}
+
+void GapService::finishPhoneLink(const Candidate& candidate,bool knocked) {
+    pthread_mutex_lock(&impl_->mutex);
+    impl_->state.discardCandidate();
+    if(knocked)impl_->queueDial(candidate.address,monotonicMs(),"serial knock");
     pthread_mutex_unlock(&impl_->mutex);
 }
 
@@ -544,7 +526,7 @@ bool GapService::pollCarLink(Candidate& out) {
     if (impl_->dialBusy && now >= impl_->dialNotBefore) {
         impl_->dialBusy = false;
         impl_->dialPhase = Impl::DialIdle;
-        impl_->dialNotBefore = now + 3000;
+        impl_->knockUntil = 0;
     }
     if (impl_->dialPhase == Impl::DialNode) {
         pthread_mutex_unlock(&impl_->mutex);
@@ -560,47 +542,37 @@ bool GapService::pollCarLink(Candidate& out) {
         if (now > impl_->dialNotBefore + 5000) {
             printf("[GapService] /dev/nbtstore did not appear after an accepted dial\n"); fflush(stdout);
             impl_->dialPhase = Impl::DialIdle;
-            impl_->dialNotBefore = now + 3000;
+            impl_->knockUntil = 0;
         }
         pthread_mutex_unlock(&impl_->mutex);
         return false;
     }
-    if (impl_->dialBusy || now < impl_->dialNotBefore) { pthread_mutex_unlock(&impl_->mutex); return false; }
-    Impl::DialPhase phase = impl_->dialPhase;
-    std::string address, service;
-    if (phase == Impl::DialList) {
-        if (impl_->dialAt >= impl_->dialPhones.size()) {
-            impl_->dialPhase = Impl::DialIdle; impl_->dialNotBefore = now + 3000;
-            pthread_mutex_unlock(&impl_->mutex); return false;
+    if (impl_->dialBusy || !impl_->knockUntil || now >= impl_->knockUntil || now < impl_->dialNotBefore) {
+        if(!impl_->dialBusy && impl_->knockUntil && now>=impl_->knockUntil){
+            impl_->dialPhase=Impl::DialIdle;impl_->knockUntil=0;
         }
-        address = impl_->dialPhones[impl_->dialAt].address;
-        impl_->dialAddress = address;
-    } else if (phase == Impl::DialConnect) {
-        address = impl_->dialAddress;
-        service = impl_->dialService;
-        if (impl_->directDial) impl_->nextDirectDial = now + kDirectDialIntervalMs;
+        pthread_mutex_unlock(&impl_->mutex); return false;
     }
-    impl_->dialBusy = true;
-    impl_->dialNotBefore = now + 12000;
-    if (phase == Impl::DialIdle) impl_->dialPhase = Impl::DialDevices;
-    Client* client = impl_->client;
+    bool connect=impl_->dialPhase==Impl::DialConnect;
+    std::string address=impl_->dialAddress;
+    impl_->dialBusy=true;
+    impl_->dialNotBefore=now+(connect?12000:3000);
+    if(connect)impl_->nextDial=now+kDialCooldownMs;
+    else impl_->dialPhase=Impl::DialDevices;
+    Client* client=impl_->client;
     pthread_mutex_unlock(&impl_->mutex);
 
     std::vector<uint8_t> payload;
-    uint32_t request = kReqDeviceListGet;
-    if (phase == Impl::DialList) {
-        request = kReqServiceListQuery;
-        Client::putString(payload, address.c_str());
-    } else if (phase == Impl::DialConnect) {
-        request = kReqServiceConnect;
-        Client::putString(payload, kCarDialDevice);
-        Client::putString(payload, kCarDialInstance);
-        Client::putString(payload, address.c_str());
-        Client::putString(payload, service.c_str());
+    if(connect){
+        Client::putString(payload,kCarDialDevice);
+        Client::putString(payload,kCarDialInstance);
+        Client::putString(payload,address.c_str());
+        Client::putString(payload,kStoreServiceName);
+        printf("[GapService] dialing the ready phone for %s\n",kStoreServiceName);fflush(stdout);
     }
-    if (!client->send(request, payload)) {
+    if(!client->send(connect?kReqServiceConnect:kReqDeviceListGet,payload)){
         pthread_mutex_lock(&impl_->mutex);
-        impl_->dialBusy = false; impl_->dialPhase = Impl::DialIdle; impl_->dialNotBefore = monotonicMs() + 3000;
+        impl_->dialBusy=false;impl_->dialPhase=Impl::DialIdle;impl_->knockUntil=0;
         pthread_mutex_unlock(&impl_->mutex);
     }
     return false;

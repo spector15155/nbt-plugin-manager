@@ -33,6 +33,7 @@ public:
     // The car-opened link on /dev/nbtstore, once the phone is listening and the stack has connected it.
     bool pollCarLink(Candidate& out);
     void releaseCarLink();
+    void finishPhoneLink(const Candidate& candidate,bool knocked);
     // True when no phone-opened node remains beyond the ones held at start.
     bool settledNodes();
     // Reuse the still-registered service after the prior phone-opened stream closed.

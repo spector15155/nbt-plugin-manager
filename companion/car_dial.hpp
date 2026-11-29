@@ -19,13 +19,13 @@ static const char kCarDialDevice[] = "BtCtrl";
 static const char kCarDialInstance[] = "nbtstore";
 static const char kCarDialNode[] = "/dev/nbtstore";
 static const uint32_t kReqDeviceListGet = 0x13;
-static const uint32_t kReqServiceListQuery = 0x19;
 static const uint32_t kReqServiceConnect = 0x1a;
 static const uint32_t kRspDeviceListGet = 0x80000028;
-static const uint32_t kRspServiceListQuery = 0x8000002e;
 static const uint32_t kRspServiceConnect = 0x8000002f;
 static const uint32_t kInfDeviceListChanged = 0x80000001;
 static const uint32_t kMostPhones = 32;
+static const char kKnock[] = "NBTS-KNOCK-1\n";
+static const uint64_t kKnockWindowMs = 6000;
 
 inline bool dialHex(char c) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
@@ -80,43 +80,6 @@ inline bool sameStoreService(const std::string& listed) {
     }
     std::string key = serviceKey(listed);
     return !key.empty() && key == serviceKey(kStoreServiceUuid);
-}
-
-// Prefer the list entry reported by the stack, which may be the name or UUID.
-inline std::string matchingService(const std::vector<std::string>& names) {
-    for (size_t i = 0; i < names.size(); ++i)
-        if (sameStoreService(names[i])) return names[i];
-    return std::string();
-}
-
-// The service list may omit Android's app-specific record. Limit unlisted
-// attempts to a single connected phone and the store's registered service.
-inline std::string serviceToDial(const std::vector<std::string>& names, size_t phones,
-                                 uint64_t now, uint64_t nextDirectDial) {
-    std::string listed = matchingService(names);
-    if (!listed.empty()) return listed;
-    if (phones == 1 && now >= nextDirectDial) return kStoreServiceName;
-    return std::string();
-}
-
-inline bool listsStoreService(const std::vector<std::string>& names) {
-    return !matchingService(names).empty();
-}
-
-inline std::string shownServices(const std::vector<std::string>& names) {
-    std::string out;
-    size_t n = names.size() < 4 ? names.size() : 4;
-    for (size_t i = 0; i < n; ++i) {
-        if (i) out += ", ";
-        size_t kept = 0;
-        for (size_t j = 0; j < names[i].size() && kept < 40; ++j) {
-            unsigned char c = (unsigned char)names[i][j];
-            out += (c >= 0x20 && c < 0x7f) ? (char)c : '?';
-            kept++;
-        }
-    }
-    if (names.size() > 4) out += ", ...";
-    return out;
 }
 
 class DialReader {
@@ -179,10 +142,10 @@ inline bool parsePhones(const uint8_t* p, uint32_t n, bool reply, std::vector<Se
     std::vector<uint32_t> classes, security, connection;
     if (!readNameList(r, 0) || !readNameList(r, &addresses) || !readNumbers(r, &classes) || !readNumbers(r, &security) || !readNumbers(r, &connection))
         return false;
-    if (addresses.size() != connection.size()) return false;
+    if (addresses.size() != connection.size() || addresses.size() != security.size()) return false;
     for (size_t i = 0; i < addresses.size(); ++i) {
         std::string address = colonAddress(addresses[i]);
-        if (!address.empty() && phoneConnected(connection[i])) {
+        if (!address.empty() && phoneConnected(connection[i]) && (security[i] == 7 || security[i] == 8)) {
             SeenPhone phone; phone.address = address; phone.connection = connection[i];
             out->push_back(phone);
         }
@@ -190,13 +153,9 @@ inline bool parsePhones(const uint8_t* p, uint32_t n, bool reply, std::vector<Se
     return true;
 }
 
-inline bool parseServiceNames(const uint8_t* p, uint32_t n, std::string* address, std::vector<std::string>* names) {
-    DialReader r(p, n);
-    uint32_t error = r.u32();
-    if (!r.ok()) return false;
-    if (error != 0) return false;
-    *address = colonAddress(r.str());
-    return r.ok() && !address->empty() && readNameList(r, names);
+inline bool isConnectedPhone(const std::vector<SeenPhone>& phones,const std::string& address) {
+    for(size_t i=0;i<phones.size();++i)if(phones[i].address==address)return true;
+    return false;
 }
 
 inline bool parseCarConnect(const uint8_t* p, uint32_t n, std::string* address, std::string* service, uint32_t* error) {
@@ -209,39 +168,12 @@ inline bool parseCarConnect(const uint8_t* p, uint32_t n, std::string* address, 
 
 inline int carDialSelfCheck() {
     if (colonAddress("aa:bb:cc:dd:ee:ff") != "AA:BB:CC:DD:EE:FF") return 1;
-    if (colonAddress("aabbccddeeff") != "AA:BB:CC:DD:EE:FF") return 2;
-    if (!colonAddress("zz").empty() || phoneConnected(1) || !phoneConnected(2)) return 3;
-    std::vector<std::string> names; names.push_back("HFP"); names.push_back(kStoreServiceName);
-    if (!listsStoreService(names) || !sameStoreService("nbtstoredebug")) return 4;
-    if (!sameStoreService("F861B20A-C7B1-4CF3-8908-59B049A1B8D0")) return 5;
-    if (sameStoreService("HFP") || sameStoreService("00001101-0000-1000-8000-00805F9B34FB")) return 6;
-    std::vector<uint8_t> payload;
-    const char* uuid = "F861B20A-C7B1-4CF3-8908-59B049A1B8D0";
-    const char* mac = "AA:BB:CC:DD:EE:FF";
-    uint32_t macLen = uint32_t(strlen(mac)) + 1, uuidLen = uint32_t(strlen(uuid)) + 1;
-    uint32_t words[] = {0, macLen};
-    for (int w = 0; w < 2; ++w) {
-        payload.push_back(uint8_t(words[w])); payload.push_back(uint8_t(words[w] >> 8));
-        payload.push_back(uint8_t(words[w] >> 16)); payload.push_back(uint8_t(words[w] >> 24));
-        if (w == 1) {
-            payload.insert(payload.end(), mac, mac + macLen);
-            while (payload.size() & 3) payload.push_back(0xab);
-        }
-    }
-    payload.push_back(1); payload.push_back(0); payload.push_back(0); payload.push_back(0);
-    payload.push_back(uint8_t(uuidLen)); payload.push_back(uint8_t(uuidLen >> 8));
-    payload.push_back(uint8_t(uuidLen >> 16)); payload.push_back(uint8_t(uuidLen >> 24));
-    payload.insert(payload.end(), uuid, uuid + uuidLen);
-    std::string address;
-    std::vector<std::string> listed;
-    if (!parseServiceNames(&payload[0], uint32_t(payload.size()), &address, &listed)) return 7;
-    if (address != "AA:BB:CC:DD:EE:FF" || matchingService(listed) != "F861B20A-C7B1-4CF3-8908-59B049A1B8D0") return 8;
-    if (serviceToDial(listed, 2, 1, 100) != listed[0]) return 9;
-    std::vector<std::string> missing(17, "GATT");
-    if (serviceToDial(missing, 1, 100, 100) != kStoreServiceName) return 10;
-    if (!serviceToDial(missing, 1, 99, 100).empty()) return 11;
-    if (!serviceToDial(missing, 0, 100, 100).empty() ||
-        !serviceToDial(missing, 2, 100, 100).empty()) return 12;
+    if (!colonAddress("zz").empty() || phoneConnected(1) || !phoneConnected(2)) return 2;
+    if (!sameStoreService("nbtstoredebug") || !sameStoreService("F861B20A-C7B1-4CF3-8908-59B049A1B8D0")) return 3;
+    if (sameStoreService("HFP") || sameStoreService("00001101-0000-1000-8000-00805F9B34FB")) return 4;
+    std::vector<SeenPhone> phones;
+    SeenPhone phone;phone.address="AA:BB:CC:DD:EE:FF";phone.connection=2;phones.push_back(phone);
+    if (!isConnectedPhone(phones,phone.address) || isConnectedPhone(phones,"11:22:33:44:55:66")) return 5;
     return 0;
 }
 

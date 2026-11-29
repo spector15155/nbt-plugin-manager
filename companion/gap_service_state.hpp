@@ -70,6 +70,7 @@ public:
     bool begin(uint64_t nowMs, const std::string& expectedAddress) {
         if (state_ != Idle) return fail("service lease can only start once");
         expectedAddress_ = expectedAddress.empty() ? std::string() : normalizeAddress(expectedAddress);
+        initialAddress_ = expectedAddress_;
         if (!expectedAddress.empty() && expectedAddress_.empty()) return fail("expected phone address is invalid");
         state_ = Registering;
         deadlineMs_ = nowMs + 15000;
@@ -94,6 +95,14 @@ public:
         haveRequest_ = false; complete_ = false; candidateTaken_ = false; completeAtMs_ = 0;
         requestAddress_.clear(); candidateAddress_.clear(); error_.clear(); candidate_ = Candidate();
         return true;
+    }
+
+    void discardCandidate() {
+        if(state_!=CandidateReady || !candidateTaken_)return;
+        state_=Waiting;
+        haveRequest_=false;complete_=false;candidateTaken_=false;completeAtMs_=0;
+        requestAddress_.clear();candidateAddress_.clear();candidate_=Candidate();
+        expectedAddress_=initialAddress_;
     }
 
     bool event(uint32_t id, const std::string& address, const std::string& service, uint64_t nowMs) {
@@ -185,7 +194,7 @@ private:
     bool complete_;
     bool candidateTaken_;
     uint64_t requestAtMs_;
-    std::string expectedAddress_, requestAddress_, candidateAddress_, error_;
+    std::string initialAddress_, expectedAddress_, requestAddress_, candidateAddress_, error_;
     Candidate candidate_;
     std::vector<std::string> baseline_;
 };

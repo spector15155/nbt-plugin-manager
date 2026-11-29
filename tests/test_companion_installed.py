@@ -37,6 +37,14 @@ int main(int argc,char** argv){
  std::string home=npmcompanion::agentHome(l);assert(npmcompanion::agentPrivate(home+"/server.key")=="private");
  // Repeated enrollment and a new process retain the installed session and keys.
  c.session=std::string(32,'d');assert(npmcompanion::installAgent(l,source,c,"phone","different","different").session==installed.session);
+ c.digest=std::string(64,'f');bool update=false;
+ try{npmcompanion::installAgent(l,source,c,"phone","different","different");}
+ catch(const npm::Error& e){update=std::string(e.what()).find("BT012:")==0;}
+ assert(update && npmcompanion::installedAgent(l).session==installed.session);
+ c.pin=std::string(64,'e');bool differentPhone=false;
+ try{npmcompanion::installAgent(l,source,c,"other","different","different");}
+ catch(const npm::Error& e){differentPhone=std::string(e.what()).find("BT011:")==0;}
+ assert(differentPhone && npmcompanion::installedAgent(l).session==installed.session);
  npm::Layout reboot(argv[1]);assert(npmcompanion::installedAgent(reboot).session==installed.session);
  assert(npmcompanion::agentPrivate(home+"/server.pem")=="server");
  npm::writeNew(home+"/autostart","NBTPM-BT-AUTOSTART-1\n"+installed.session+"\n"+installed.digest+"\n");
