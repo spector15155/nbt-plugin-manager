@@ -25,6 +25,14 @@ extern char** environ;
 #define RTLD_DEFAULT ((void*)-2)
 #endif
 namespace {
+namespace text {
+enum Id {
+    None=0,
+#define NBT_TEXT(name,id,english,russian) name=id,
+#include "manager_texts.inc"
+#undef NBT_TEXT
+};
+}
 bmw::PluginApp* app = NULL;
 pid_t child = 0;
 void* appVtable[36];
@@ -52,16 +60,37 @@ void callbackFailed() throw() {
     fputs("NBT-PM: HMI callback exception; actions disabled\n", stderr);
 }
 void noop(void*) {}
-void message(const char* s) { if (app) app->updateModel(11, s); }
 void property(unsigned component,unsigned id,bool value){bmw::Parcel p(value);app->setProperty(component,id,p);}
+void listMessage(text::Id label,const std::string& detail=std::string()){
+    if(!app)return;
+    if(label!=text::None)app->updateModel(11,bmw::TextID(label));
+    property(12,3,label!=text::None);
+    app->updateModel(14,detail.c_str());
+    property(13,3,!detail.empty());
+}
 enum { PageRows=8 };
 unsigned page=0,selected=0,rowSlots[PageRows];
 bool catalogReady=false,readerAttempted=false;
 pid_t controlChild=0;bool controlPending=false,controlEnable=false,controlAutostart=false;unsigned controlIndex=0;uint64_t controlDeadline=0;
-void detailMessage(const std::string& note){
-    size_t split=note.size()>43?note.rfind(' ',43):std::string::npos;
-    app->updateModel(45,(split==std::string::npos?note:note.substr(0,split)).c_str());
-    app->updateModel(46,(split==std::string::npos?std::string():note.substr(split+1)).c_str());
+text::Id lastControlText=text::None;
+std::string lastControlCode;
+void detailMessage(text::Id label,const std::string& code=std::string()){
+    if(label!=text::None)app->updateModel(45,bmw::TextID(label));
+    property(74,3,label!=text::None);
+    if(!code.empty())app->updateModel(46,code.c_str());
+    property(75,3,!code.empty());
+}
+std::string errorCode(const std::string& detail){
+    size_t at=detail.find("PM");
+    if(at==std::string::npos || at+5>detail.size())return std::string();
+    for(size_t i=at+2;i<at+5;++i)if(detail[i]<'0'||detail[i]>'9')return std::string();
+    return detail.substr(at,5);
+}
+text::Id autostartError(const std::string& detail){
+    if(detail.find("Plugin manifest is missing")!=std::string::npos)return text::ManifestMissing;
+    if(detail.find("Cannot publish plugin manifest")!=std::string::npos)return text::ManifestWriteFailed;
+    if(detail.find("Cannot inspect application volume mount flags")!=std::string::npos)return text::VolumeUnknown;
+    return text::AutostartFailed;
 }
 void settingsAvailability(){
     if(selected>=catalog.rows.size())return;
@@ -70,21 +99,34 @@ void settingsAvailability(){
     property(72,1,idle && row.enabled!=2);property(73,1,idle && row.autostart!=2);
     property(77,3,row.kind==0);property(77,1,idle && row.kind==0);
 }
-void controlMessage(const std::string& text){message(text.c_str());if(selected==controlIndex)detailMessage(text);}
+void controlMessage(text::Id label,const std::string& code=std::string()){
+    lastControlText=label;lastControlCode=code;
+    if(selected==controlIndex)detailMessage(label,code);
+}
+bool lastRunVersion(const npm::uicatalog::Row& row){return row.version.compare(0,9,"last-run.")==0;}
+std::string rowLabel(const npm::uicatalog::Row& row){
+    std::string name=npm::uicatalog::name(row);
+    if(row.version!="unknown" && !lastRunVersion(row) && name.size()+row.version.size()+3<=30)
+        name+=" \xC2\xB7 "+row.version;
+    return name;
+}
 void renderPage(){
     for(unsigned i=0;i<PageRows;++i){
         unsigned at=page*PageRows+i;bool visible=at<catalog.rows.size();
-        if(visible){const npm::uicatalog::Row& row=catalog.rows[at];std::string name=npm::uicatalog::name(row);if(row.source>=2)name+=" (user)";
+        if(visible){const npm::uicatalog::Row& row=catalog.rows[at];std::string name=rowLabel(row);
             app->updateModel(20+i,name.c_str());app->updateModel(30+i,bmw::ImageID(npm::uicatalog::icon(row)));}
         property(60+i,3,visible);property(60+i,1,visible);
     }
     bool previous=page>0,next=(page+1)*PageRows<catalog.rows.size();
     property(68,3,previous);property(68,1,previous);property(69,3,next);property(69,1,next);
-    std::ostringstream title;title<<catalog.rows.size()<<(catalog.rows.size()==1?" installed plugin":" installed plugins");
-    if(catalog.rows.size()>PageRows)title<<" | page "<<page+1<<"/"<<(catalog.rows.size()+PageRows-1)/PageRows;
-    if(catalog.omitted)title<<" | "<<catalog.omitted<<" not shown";
-    if(catalog.rows.empty())title.str("No readable installed plugins");
-    message(title.str().c_str());
+    if(catalog.rows.empty()){
+        listMessage(catalog.omitted?text::ListUnavailable:text::NoPlugins);
+        return;
+    }
+    size_t first=page*PageRows+1,last=std::min(first+PageRows-1,catalog.rows.size());
+    std::ostringstream count;count<<first<<"\xE2\x80\x93"<<last<<" / "<<catalog.rows.size();
+    if(catalog.omitted)count<<" (+"<<catalog.omitted<<")";
+    listMessage(catalog.omitted?text::PluginsOmitted:text::None,count.str());
 }
 void render(const npm::uicatalog::Catalog& value){
     npm::need(value.rows.size()<=npm::uicatalog::MaxRows,"PM028","Too many UI rows");
@@ -95,11 +137,16 @@ bool openRow(void* slot,const bmw::Parcel&) try {
     if(!app || !catalogReady || failed || !slot)return false;
     unsigned index=page*PageRows+*static_cast<unsigned*>(slot);if(index>=catalog.rows.size())return false;
     selected=index;const npm::uicatalog::Row& row=catalog.rows[index];app->updateModel(40,npm::uicatalog::name(row));
-    app->updateModel(41,npm::uicatalog::versionLabel(row).c_str());app->updateModel(42,row.kind==4?"Adopted":row.kind==3?"Managed plugin":"Not managed");
+    const bool known=row.version!="unknown",lastRun=lastRunVersion(row);
+    app->updateModel(47,bmw::TextID(lastRun?text::LastRun:known?text::Version:text::VersionUnknown));
+    if(known)app->updateModel(41,(lastRun?row.version.substr(9):row.version).c_str());
+    property(70,3,known);
+    app->updateModel(42,bmw::TextID(row.kind==4?text::Adopted:row.kind==3?text::Managed:text::Unmanaged));
+    property(79,3,row.source==2);
     app->updateModel(43,row.enabled==1);app->updateModel(44,row.autostart==1);
     settingsAvailability();
-    detailMessage(npm::uicatalog::note(row));
-    if((controlPending || controlChild>0) && selected==controlIndex)detailMessage(controlAutostart?"Saving autostart...":controlEnable?"Sending PluginLoad...":"Sending PluginUnload...");
+    if(selected==controlIndex && lastControlText!=text::None)detailMessage(lastControlText,lastControlCode);
+    else detailMessage(row.kind==0?text::AdoptHint:row.enabled==2||row.autostart==2?text::SettingsUnknown:text::None);
     app->triggerEvent(50);return true;
 }catch(...){callbackFailed();return false;}
 bool previousPage(void*,const bmw::Parcel&) try {if(!app || !catalogReady || !page)return false;--page;renderPage();return true;}catch(...){callbackFailed();return false;}
@@ -114,10 +161,10 @@ bool refresh() {
     flags|=O_NOFOLLOW;
 #endif
     int fd = open(log.c_str(),flags,0600);
-    if (fd < 0) { message("PM010: create /var/opt/nbtpm during bootstrap"); return false; }
+    if (fd < 0) { listMessage(text::ListUnavailable,"PM010"); return false; }
     struct stat metadata;
     if(fstat(fd,&metadata)!=0 || !S_ISREG(metadata.st_mode) || metadata.st_uid!=geteuid() ||
-       metadata.st_nlink!=1 || (metadata.st_mode&07777)!=0600 || metadata.st_size>1024*1024){close(fd);message("Plugin reader log is unavailable.");return false;}
+       metadata.st_nlink!=1 || (metadata.st_mode&07777)!=0600 || metadata.st_size>1024*1024){close(fd);listMessage(text::ListUnavailable,"PM010");return false;}
     readerLog=fd;
     uint64_t now=monotonic();if(!now || ++requestSerial==0){readerTrace("NBTPM-READER-2 clock/request unavailable\n");finishReader();return false;}
     char token[33],pid[24];snprintf(pid,sizeof(pid),"%d",(int)getpid());
@@ -127,12 +174,12 @@ bool refresh() {
         const std::string executable="/fs/sda0/opt/nbtpm/nbtpm";npm::path(executable);struct stat s=npm::regular(executable,2*1024*1024);
         readerTrace("helper mode=%lo uid=%lu links=%lu size=%lu\n",(unsigned long)s.st_mode,(unsigned long)s.st_uid,(unsigned long)s.st_nlink,(unsigned long)s.st_size);
         npm::need(s.st_uid==geteuid() && s.st_nlink==1 && !(s.st_mode&07022) && (s.st_mode&0100),"PM010","Unsafe or nonexecutable inventory helper");
-    }catch(const std::exception& e){readerTrace("helper refused: %.400s\n",e.what());finishReader();message("PM010: inventory helper unavailable. Read manager logs.");return false;}
+    }catch(const std::exception& e){readerTrace("helper refused: %.400s\n",e.what());finishReader();listMessage(text::ListUnavailable,"PM010");return false;}
     int rc=npmreader::launch(fd,pid,token,child);
     readerTrace("spawn rc=%d (%s) child=%d loader=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib\n",rc,rc?strerror(rc):"ok",(int)child);
-    if(rc!=0){char error[160];snprintf(error,sizeof(error),"PM010: plugin reader spawn failed (%d). Read manager logs.",rc);finishReader();message(error);return false;}
+    if(rc!=0){readerTrace("PM010: plugin reader spawn failed (%d)\n",rc);finishReader();listMessage(text::ListUnavailable,"PM010");return false;}
     readerDeadline=now+20000000000ULL;readerPending=true;
-    message("Reading installed plugins..."); return true;
+    listMessage(text::ReadingPlugins); return true;
 }
 void poll(void*) try {
     if (!app || !polling) return;
@@ -156,16 +203,16 @@ void poll(void*) try {
             render(value);received=true;readerTrace("reader snapshot accepted rows=%u omitted=%u\n",unsigned(value.rows.size()),value.omitted);
         }catch(const std::exception& e){if(exited)readerTrace("reader snapshot refused: %.400s\n",e.what());}
         if(received)finishReader();
-        else if(exited){failed=true;finishReader();message(outcome?"Could not read plugins. Read manager logs.":"Plugin list unavailable. Read manager logs.");}
+        else if(exited){readerTrace("reader exited without a snapshot (%d)\n",outcome);failed=true;finishReader();listMessage(text::ListUnavailable);}
         else {uint64_t now=monotonic();if(!now || now>=readerDeadline){
-            readerTrace("reader timed out; no kill, restart or automatic retry\n");failed=true;finishReader();message("Plugin reader timed out. Read manager logs.");
+            readerTrace("reader timed out; no kill, restart or automatic retry\n");failed=true;finishReader();listMessage(text::ListTimeout);
         }}
     }
     if(controlChild>0){
         int status=0;pid_t result=waitpid(controlChild,&status,WNOHANG);
         if(result>0 || (result<0 && errno==ECHILD)){
             controlChild=0;controlPending=false;
-            bool accepted=false;std::string detail="Plugin request failed";
+            bool accepted=false;std::string detail;
             try{
                 std::string raw=npm::read(settings.file("plugin-control"),16384);
                 if(controlAutostart && controlIndex<catalog.rows.size()){
@@ -176,7 +223,6 @@ void poll(void*) try {
                     if(at!=std::string::npos)++at;
                     else if(raw.compare(0,2,"PM")==0)at=0;
                     if(at!=std::string::npos)detail=raw.substr(at,std::min(size_t(100),raw.find('\n',at)-at));
-                    else if(!accepted)detail="Autostart could not be confirmed. See plugin-control log.";
                 }else{
                     accepted=raw.find("\nstatus=complete\n")!=std::string::npos;
                     size_t at=raw.find("status=");if(at!=std::string::npos){size_t end=raw.find('\n',at);detail=raw.substr(at,end==std::string::npos?std::string::npos:end-at);}
@@ -187,17 +233,17 @@ void poll(void*) try {
                 if(controlAutostart){
                     row.autostart=controlEnable?1:0;
                     if(selected==controlIndex)app->updateModel(44,controlEnable);
-                    controlMessage("Autostart saved for the next HMI restart.");
+                    controlMessage(text::AutostartSaved);
                 }else{
                     row.enabled=controlEnable?1:0;
                     if(selected==controlIndex)app->updateModel(43,controlEnable);
-                    controlMessage(controlEnable?"PluginLoad accepted. Plugin files were not moved.":"PluginUnload accepted. Plugin files were not moved.");
+                    controlMessage(controlEnable?text::LoadAccepted:text::UnloadAccepted);
                 }
-            }else controlMessage(detail);
+            }else controlMessage(controlAutostart?autostartError(detail):text::RequestFailed,errorCode(detail));
             settingsAvailability();
         }
     }
-    if(controlPending){uint64_t now=monotonic();if(!now || now>=controlDeadline){controlPending=false;controlMessage("Plugin request timed out. No retry.");}}
+    if(controlPending){uint64_t now=monotonic();if(!now || now>=controlDeadline){controlPending=false;controlMessage(text::RequestTimeout);}}
     if(!readerPending && !controlPending && !controlChild){polling=false;return;}
     app->post(reinterpret_cast<bmw::Runnable*>(&runner), 750);
 } catch (...) { callbackFailed(); }
@@ -205,7 +251,8 @@ bool adopt(void*,const bmw::Parcel& parcel) try {
     if(!app || !catalogReady || failed || controlPending || controlChild>0 || selected>=catalog.rows.size() || catalog.rows[selected].kind!=0)return false;
     unsigned local=selected-page*PageRows;if(local>=PageRows)return false;
     try{npm::uicatalog::adoptExisting(settings,catalog.rows[selected]);}
-    catch(const std::exception& e){message(e.what());detailMessage(e.what());return false;}
+    catch(const std::exception& e){controlIndex=selected;controlMessage(text::AdoptFailed,errorCode(e.what()));return false;}
+    if(controlIndex==selected)lastControlText=text::None;
     return openRow(&rowSlots[local],parcel);
 }catch(...){callbackFailed();return false;}
 bool applyToggle(bool enabledControl,const bmw::Parcel&) try {
@@ -231,9 +278,9 @@ bool applyToggle(bool enabledControl,const bmw::Parcel&) try {
         controlEnable=turnOn;controlAutostart=!enabledControl;controlIndex=selected;
         controlPending=true;controlDeadline=monotonic()+25000000000ULL;polling=true;
         settingsAvailability();
-        controlMessage(controlAutostart?"Saving autostart...":controlEnable?"Sending PluginLoad...":"Sending PluginUnload...");
+        controlMessage(controlAutostart?text::AutostartPending:controlEnable?text::LoadPending:text::UnloadPending);
         app->post(reinterpret_cast<bmw::Runnable*>(&runner),750);return true;
-    }catch(const std::exception& e){controlIndex=selected;controlMessage(e.what());return false;}
+    }catch(const std::exception& e){controlIndex=selected;controlMessage(enabledControl?text::RequestFailed:autostartError(e.what()),errorCode(e.what()));return false;}
 }catch(...){callbackFailed();return false;}
 bool toggleEnabled(void*,const bmw::Parcel& parcel){return applyToggle(true,parcel);}
 bool toggleAutostart(void*,const bmw::Parcel& parcel){return applyToggle(false,parcel);}
@@ -245,7 +292,7 @@ bool init(bmw::PluginApp* self) try {
     if (failed || !self->onInit()) { failed = true; return false; }
     npmagent::startWithStore();
     void** base = reinterpret_cast<void**>(dlsym(RTLD_DEFAULT, "_ZTVN3bmw8RunnableE"));
-    if (!base) { failed = true; message("PM002: unsupported Runnable ABI; actions disabled"); return false; }
+    if (!base) { failed = true; listMessage(text::HmiUnavailable,"PM002"); return false; }
     bmw::ActionDelegate enableAction;enableAction.object=self;enableAction.stub=&toggleEnabled;self->addHandler(130,enableAction);
     bmw::ActionDelegate autostartAction;autostartAction.object=self;autostartAction.stub=&toggleAutostart;self->addHandler(131,autostartAction);
     bmw::ActionDelegate adoptAction;adoptAction.object=self;adoptAction.stub=&adopt;self->addHandler(132,adoptAction);
@@ -256,14 +303,14 @@ bool init(bmw::PluginApp* self) try {
     memcpy(runnerVtable, base, sizeof(runnerVtable)); runnerVtable[2] = (void*)&noop;
     runnerVtable[3] = (void*)&noop; runnerVtable[4] = (void*)&poll; runner.vptr = runnerVtable + 2;
     polling = true;
-    message("Reading installed plugins...");
+    listMessage(text::ReadingPlugins);
     if (!refresh()) { polling = false; failed = true; return false; }
     self->post(reinterpret_cast<bmw::Runnable*>(&runner), 750);return true;
 } catch (...) { callbackFailed(); return false; }
 void finalize(bmw::PluginApp* self) try { polling = false;finishReader(); app = NULL; self->onFinalize(); }
 catch (...) { callbackFailed(); }
 void error(bmw::PluginApp*, unsigned, const bmw::BasicString<char>&) try {
-    polling = false; failed = true; message("PM002: HMI framework error");
+    polling = false; failed = true; listMessage(text::HmiUnavailable,"PM002");
 } catch (...) { callbackFailed(); }
 bmw::PluginApp* create(bmw::IDispatcher& d, const char* name, const bmw::Bundle& p, const bmw::Bundle& c) {
     void* memory = NULL;
@@ -274,6 +321,7 @@ bmw::PluginApp* create(bmw::IDispatcher& d, const char* name, const bmw::Bundle&
     const char* required[] = { "_ZTVN3bmw8RunnableE", "_ZN3bmw9PluginApp11updateModelEjPKc",
         "_ZN3bmw9PluginApp6onInitEv", "_ZN3bmw9PluginApp12triggerEventEj", "_ZN3bmw9PluginApp10onFinalizeEv",
         "_ZN3bmw9PluginApp11updateModelEjb", "_ZN3bmw9PluginApp11updateModelEjRKNS_7ImageIDE",
+        "_ZN3bmw9PluginApp11updateModelEjRKNS_6TextIDE", "_ZN3bmw6TextIDC1Ej",
         "_ZN3bmw9PluginApp11setPropertyEjjRKNS_6ParcelE", "_ZN3bmw7ImageIDC1Ej",
         "_ZN3bmw6ParcelC1Eb", "_ZN3bmw6ParcelD1Ev", "_ZNK3bmw6Parcel8readBoolERb",
         "_ZN3bmw9PluginApp10addHandlerEjjRKNS_8DelegateIbRKNS_6ParcelEvvvEE" };

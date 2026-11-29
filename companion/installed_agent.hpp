@@ -6,7 +6,7 @@
 namespace npmcompanion {
 inline std::string agentHome(const npm::Layout& l){return l.root+"/fs/sda1/opt/nbtpm-bt";}
 struct AgentConfig {std::string session,pin,firmware,digest;};
-static const char kInstalledAgentVersion[]="0.2.5-dev";
+static const char kInstalledAgentVersion[]="0.2.6-dev";
 inline bool agentLogStat(const struct stat& s){
     bool type=S_ISREG(s.st_mode);
 #ifdef S_TYPEISSHM

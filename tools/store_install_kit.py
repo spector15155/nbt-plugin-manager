@@ -33,6 +33,6 @@ def build():
     header += 'const unsigned storeSizes[]={'+','.join(str(len(files[n])) for n in NAMES)+'};\n'
     header += 'const char* const storeHashes[]={'+','.join(json.dumps(hashlib.sha256(files[n]).hexdigest()) for n in NAMES)+'};\n}\n#endif\n'
     (ROOT/'src/store_install_pins.hpp').write_text(header, newline='\n')
-    print('Store 0.1.9-dev:', digest, output)
+    print('Store 0.1.10-dev:', digest, output)
 
 if __name__ == '__main__': build()

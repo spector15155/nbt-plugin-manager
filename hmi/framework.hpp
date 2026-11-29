@@ -15,6 +15,10 @@ class ImageID {
 public: explicit ImageID(unsigned);
 private: unsigned id,type;
 };
+class TextID {
+public: explicit TextID(unsigned);
+private: unsigned id,type;
+};
 enum RHMIInterfaceVersion { RHMI_INTERFACE_VERSION_1 = 1 };
 template<typename T> class BasicString {
 public: BasicString(const T*); BasicString(const BasicString&); ~BasicString(); const T* raw() const { return data; }
@@ -34,6 +38,7 @@ public:
     void updateModel(unsigned, const char*);
     void updateModel(unsigned, bool);
     void updateModel(unsigned, const ImageID&);
+    void updateModel(unsigned, const TextID&);
     void setProperty(unsigned, unsigned, const Parcel&);
     bool onInit(); void onFinalize();
 private: unsigned char storage[0x200];

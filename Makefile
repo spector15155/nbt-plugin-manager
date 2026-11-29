@@ -2,7 +2,7 @@
 QCC ?= qcc
 .NOTPARALLEL:
 .DEFAULT_GOAL := all
-build/ui-preview/NpmManager/libNpmManager.so build/lab/NpmManager/libNpmManager.so: hmi/agent_start.hpp
+build/ui-preview/NpmManager/libNpmManager.so build/lab/NpmManager/libNpmManager.so: hmi/agent_start.hpp hmi/manager_texts.inc
 CXXFLAGS = -O2 -Wall -D_QNX_SOURCE -march=armv7-a -mfpu=vfpv3 -mfloat-abi=softfp
 .PHONY: all resources test lab ui-preview
 all: build/nbtpm-inspect
