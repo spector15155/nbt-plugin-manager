@@ -49,6 +49,43 @@ void publish(const std::string& session,unsigned ttl,const std::string& phase,co
     std::ostringstream out;out<<"NBTPM-BT-LEASE-1\n"<<session<<"\n"<<getpid()<<"\n"<<ttl<<"\n"<<phase<<"\n"<<message.substr(0,256)<<"\n";
     ramText(prefix+"-status",out.str(),replace);
 }
+bool storeAutostartObserved(const npm::Layout& layout){
+    std::string boot=ramRead(layout.root+"/dev/shmem/nbtpm-store-boot",128);
+    const std::string lead="NBTPM-STORE-BOOT-1\n";
+    if(boot.size()!=lead.size()+33 || boot.compare(0,lead.size(),lead)!=0 || boot[boot.size()-1]!='\n')return false;
+    std::string token=boot.substr(lead.size(),32);
+    if(!npmcompanion::operationId(token))return false;
+    std::string grant=npm::privateStoreText(layout.settingsRoot.file("store-autostart"));
+    std::string attempt=npm::privateStoreText(layout.settingsRoot.file("store-autostart-attempt"));
+    std::vector<unsigned> hmi=npmcompanion::processes("HmiMain3D");
+    if(hmi.size()!=1)return false;
+    npm::QnxProcess process(hmi[0]);npm::modules::Identity id=process.identity();
+    std::ostringstream expected;
+    expected<<"NBTPM-STORE-AUTOSTART-ATTEMPT-1\n"<<npm::shaBytes(grant)<<"\n"<<token<<"\n"<<id.pid<<"\n"<<id.started<<"\n";
+    return id.pid==hmi[0] && id.started && attempt==expected.str();
+}
+std::string agentInformation(const npm::Layout& layout,const npmcompanion::AgentConfig& c){
+    std::string storeKit, storeAuto="unknown";
+    try{
+        storeKit=npm::verifiedStoreKit(layout);
+        std::string manifest=npm::read(npm::fixedStorePath(layout,1),4096);
+        bool flag=manifest.find("<autoStart>yes</autoStart>")!=std::string::npos;
+        std::string path=layout.settingsRoot.file("store-autostart");
+        if(!flag && !npm::exists(path))storeAuto="off";
+        if(flag && npm::exists(path)){
+            const char* const* files=npm::storeHashesForKit(storeKit);
+            std::string key="NBTPM-STORE-AUTOSTART-1\n"+c.firmware+"\n"+files[0]+"\n"+files[1]+"\n";
+            if(npm::privateStoreText(path).compare(0,key.size(),key)==0)storeAuto="on";
+        }
+    }catch(const std::exception&){}
+    std::string bootFile=layout.root+"/dev/shmem/nbtpm-bt-"+c.session+"-boot-ready";
+    bool bootReady=false;
+    try{bootReady=ramRead(bootFile,128)==c.digest+"\n";}catch(const std::exception&){}
+    std::ostringstream out;
+    out<<"NBTPM-HU-OVERVIEW-1\n"<<storeKit<<"\n"<<storeAuto<<"\n"<<npmcompanion::kInstalledAgentVersion<<"\n"
+       <<(npmcompanion::agentAutostart(layout,c)?"on":"off")<<"\n"<<(bootReady?"observed":"unconfirmed")<<"\nEND-NBTPM-HU-OVERVIEW\n";
+    return out.str();
+}
 class Backend:public npmcompanion::Runtime {
     npm::Layout layout;std::string fp;uint64_t expires;bool persistent;
 public:
@@ -87,6 +124,7 @@ public:
         if(action=="remove"){npmcompanion::removeAgent(layout);stopped=1;state.message="Bluetooth agent and its phone enrollment removed. The store remains installed.";return state;}
         if(action=="enable" || action=="disable")npmcompanion::setAgentAutostart(layout,action=="enable");
         npmcompanion::AgentConfig c=npmcompanion::installedAgent(layout);state.installed=true;state.autostart=npmcompanion::agentAutostart(layout,c);
+        if(action=="details"){state.message=agentInformation(layout,c);return state;}
         state.message=state.autostart?"Agent autostart enabled with the store. Store autostart must stay enabled.":"Agent autostart disabled. The current agent keeps running until stopped or the HU shuts down.";return state;
     }
 };
@@ -118,7 +156,7 @@ bool readKnock(int fd){
     return received==length;
 }
 
-int serve(const std::string& session,const std::string& pin,unsigned ttl,bool persistent=false){
+int serve(const std::string& session,const std::string& pin,unsigned ttl,bool persistent=false,bool fromBoot=false){
     npm::Layout layout;std::string fp=npm::deviceFingerprint(layout);npm::need(npmApprovedHmiProfile(fp),"BT010","Unreviewed HU firmware");
     npm::need(npm::sha("/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8")=="adec5e17c4f4f4826de2eeee2aa2f3c5bf27de7e8edc3e107b79fa2ca6a88c10","BT010","Unreviewed DSI library");
     std::string client,certificate,key,error;
@@ -133,6 +171,14 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
     npm::need(gap.start(guard),"BT010",gap.lastError());uint64_t expires=persistent?~uint64_t(0):npmcompanion::nowMs()+ttl*1000ULL,readyDeadline=npmcompanion::nowMs()+15000;
     while(!gap.registered() && !stopped && npmcompanion::nowMs()<readyDeadline){npm::need(gap.state()!=npm_companion::Failed,"BT010",gap.lastError());usleep(100000);}
     npm::need(gap.registered() && !stopped,"BT010","Bluetooth service registration did not complete");
+    if(fromBoot){
+        try{
+            if(storeAutostartObserved(layout)){
+                std::string marker=prefix+"-boot-ready";
+                ramText(marker,npmcompanion::installedAgent(layout).digest+"\n",npm::exists(marker));
+            }
+        }catch(const std::exception& error){fprintf(stderr,"Boot observation unavailable: %.240s\n",error.what());}
+    }
     publish(session,ttl,"waiting","Waiting for the enrolled phone to signal readiness",persistent && npm::exists(prefix+"-status"));
     Backend runtime(fp,expires,persistent);npmcompanion::Inbox inbox(layout,session);npm_companion::Candidate candidate;
     unsigned connections=0;
@@ -186,10 +232,13 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
     }
     gap.stop();publish(session,0,"stopped",persistent?"Installed agent stopped for this HU session":"Debug agent stopped; no autostart",true);return 0;
 }
-int launchInstalled(const npmcompanion::AgentConfig& c,unsigned delay){
+int launchInstalled(const npmcompanion::AgentConfig& c,unsigned delay,pid_t* trial=0){
     npm::Layout l;prefix="/dev/shmem/nbtpm-bt-"+c.session;
     unsigned running=npmcompanion::agentLockPid(l);
-    if(running){printf("NBTPM-BT-START-1\n%s\n%u\n0\nEND-NBTPM-BT-START\n",c.session.c_str(),running);return 0;}
+    if(running){
+        npm::need(!trial,"BT011","Another Bluetooth agent acquired the lease");
+        printf("NBTPM-BT-START-1\n%s\n%u\n0\nEND-NBTPM-BT-START\n",c.session.c_str(),running);return 0;
+    }
     std::string logPath=prefix+"-log";struct stat before;bool present=lstat(logPath.c_str(),&before)==0;
     npm::need(present?npmcompanion::agentLogStat(before):errno==ENOENT,"BT011","Unsafe installed agent log");
     int null=open("/dev/null",O_RDWR),log=open(logPath.c_str(),O_WRONLY|O_APPEND|O_NONBLOCK|(present?0:(O_CREAT|O_EXCL)),0600);
@@ -203,7 +252,72 @@ int launchInstalled(const npmcompanion::AgentConfig& c,unsigned delay){
     char* env[]={(char*)"PATH=/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin",(char*)"LD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib",(char*)"LC_ALL=C",0};
     int map[]={null,log,log};inheritance inherited;memset(&inherited,0,sizeof(inherited));inherited.flags=SPAWN_SETGROUP|SPAWN_SETSIGMASK|SPAWN_SETSIGDEF|SPAWN_NOZOMBIE;inherited.pgroup=SPAWN_NEWPGROUP;sigemptyset(&inherited.sigmask);sigfillset(&inherited.sigdefault);
     pid_t child=spawn(executable.c_str(),3,map,&inherited,args,env);close(null);close(log);npm::need(child>0,"BT011","Cannot launch installed Bluetooth agent");
-    printf("NBTPM-BT-START-1\n%s\n%d\n0\nEND-NBTPM-BT-START\n",c.session.c_str(),int(child));return 0;
+    if(trial)*trial=child;
+    else printf("NBTPM-BT-START-1\n%s\n%d\n0\nEND-NBTPM-BT-START\n",c.session.c_str(),int(child));
+    return 0;
+}
+void stopInstalledAgent(const npm::Layout& l){
+    unsigned pid=npmcompanion::agentLockPid(l);
+    if(!pid)return;
+    npm::need(kill(pid,SIGTERM)==0,"BT011","Cannot stop the previous Bluetooth agent");
+    uint64_t until=npmcompanion::nowMs()+8000;
+    while(npmcompanion::agentLockPid(l) && npmcompanion::nowMs()<until)usleep(100000);
+    npm::need(!npmcompanion::agentLockPid(l),"BT011","Previous agent has not stopped; files retained");
+}
+int updateInstalled(const npm::Layout& l,const std::string& binary,const npmcompanion::AgentConfig& request){
+    npm::OperationLock operation(l.settingsRoot);
+    npmcompanion::AgentUpdate swap(l,request.session);
+    if(npm::exists(swap.backup)){
+        npmcompanion::AgentConfig retained=npmcompanion::agentAt(swap.backup);
+        npm::need(retained.pin==request.pin && retained.firmware==request.firmware,"BT011","Interrupted update belongs to a different enrollment");
+        if(npm::exists(swap.home))npm::need(npmcompanion::sameEnrollment(retained,npmcompanion::agentAt(swap.home)),"BT011","Cannot correlate interrupted agent update");
+        stopInstalledAgent(l);
+        swap.restore(request);
+        // A recovered trial may have been parked at this operation's stage.
+        if(npm::exists(swap.stage))npmcompanion::removeAgentAt(swap.stage);
+    }
+    npmcompanion::AgentConfig old=npmcompanion::installedAgent(l);
+    npm::need(old.pin==request.pin && old.firmware==request.firmware,"BT011","Installed agent belongs to a different phone or firmware");
+    if(old.digest==request.digest){npmcompanion::clearAgentStop(l);return launchInstalled(old,0);}
+    npmcompanion::AgentConfig next=swap.prepare(binary,request);
+    try{
+        stopInstalledAgent(l);
+        swap.activate();
+        npmcompanion::clearAgentStop(l);
+        pid_t child=0;
+        launchInstalled(next,0,&child);
+        uint64_t until=npmcompanion::nowMs()+22000;
+        std::ostringstream head;head<<"NBTPM-BT-LEASE-1\n"<<next.session<<"\n"<<child<<"\n0\n";
+        bool ready=false;
+        while(npmcompanion::nowMs()<until){
+            if(npmcompanion::agentLockPid(l)==unsigned(child)){
+                try{
+                    std::string raw=ramRead(prefix+"-status",512);
+                    ready=raw.find(head.str()+"waiting\n")==0 || raw.find(head.str()+"connected\n")==0;
+                }catch(const std::exception&){}
+            }
+            if(ready)break;
+            usleep(150000);
+        }
+        npm::need(ready,"BT011","New agent did not register its Bluetooth service");
+        std::string retired=swap.home+"-retired-"+request.session;
+        npm::need(!npm::exists(retired) && npm::fileRename(swap.backup,retired)==0,"BT011","Cannot close the update transaction");
+        sync();
+        try{npmcompanion::removeAgentAt(retired);}catch(const std::exception& error){
+            fprintf(stderr,"Previous agent backup retained: %.240s\n",error.what());
+        }
+        printf("NBTPM-BT-START-1\n%s\n%d\n0\nEND-NBTPM-BT-START\n",next.session.c_str(),int(child));
+        return 0;
+    }catch(const std::exception& failure){
+        if(npm::exists(swap.backup)){
+            stopInstalledAgent(l);
+            swap.restore(request);
+        }
+        npmcompanion::clearAgentStop(l);
+        pid_t restored=0;
+        if(!npmcompanion::agentLockPid(l))launchInstalled(old,0,&restored);
+        throw npm::Error("BT011",std::string("Previous agent retained after update failure: ")+failure.what());
+    }
 }
 }
 int main(int argc,char** argv){
@@ -214,7 +328,8 @@ int main(int argc,char** argv){
             npm::need(npm::deviceFingerprint(l)==c.firmware && npmApprovedHmiProfile(c.firmware),"BT011","Installed agent firmware differs");prefix="/dev/shmem/nbtpm-bt-"+c.session;
             if(!strcmp(argv[1],"control")){
                 npm::need(argc==3,"BT011","Agent action required");std::string action=argv[2];
-                npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove","BT011","Unknown agent action");
+                npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove" || action=="details","BT011","Unknown agent action");
+                if(action=="details"){printf("%s",agentInformation(l,c).c_str());return 0;}
                 if(action=="enable" || action=="disable")npmcompanion::setAgentAutostart(l,action=="enable");
                 if(action=="remove"){
                     npmcompanion::setAgentAutostart(l,false);
@@ -231,7 +346,7 @@ int main(int argc,char** argv){
             npmcompanion::LeaseLock lease(l.settingsRoot);
             signal(SIGTERM,stopSignal);signal(SIGINT,stopSignal);signal(SIGPIPE,SIG_IGN);setvbuf(stdout,0,_IONBF,0);
             if(!strcmp(argv[2],"15"))for(unsigned i=0;i<150 && !stopped;++i)usleep(100000);
-            return stopped?0:serve(c.session,c.pin,0,true);
+            return stopped?0:serve(c.session,c.pin,0,true,!strcmp(argv[2],"15"));
         }catch(const std::exception& error){fprintf(stderr,"Installed agent: %.400s\n",error.what());try{if(!prefix.empty() && !npmcompanion::agentLockPid(npm::Layout()))publish(npmcompanion::installedAgent(npm::Layout(),false).session,0,"failed",error.what(),npm::exists(prefix+"-status"));}catch(...){}return 1;}
     }
     if(argc!=5 || (strcmp(argv[1],"serve") && strcmp(argv[1],"start") && strcmp(argv[1],"install")))return 2;
@@ -243,8 +358,11 @@ int main(int argc,char** argv){
         if(!strcmp(argv[1],"install")){
             npm::Layout l;npmcompanion::AgentConfig c;c.session=session;c.pin=pin;c.firmware=npm::deviceFingerprint(l);
             npm::need(npmApprovedHmiProfile(c.firmware) && ttl==0 && argv[0]==prefix+"-agent","BT011","Unsupported agent installation");
+            c.digest=npm::sha(argv[0],8*1024*1024);
+            if(npm::exists(npmcompanion::agentHome(l)) || npm::exists(npmcompanion::agentHome(l)+"-rollback"))
+                return updateInstalled(l,argv[0],c);
             std::string certificate,key,error;npm::need(nbt_companion::CreateServerIdentity(certificate,key,error,3650),"BT011",error);
-            c.digest=npm::sha(argv[0],8*1024*1024);c=npmcompanion::installAgent(l,argv[0],c,ramRead(prefix+"-client.pem",32768),certificate,key);npmcompanion::clearAgentStop(l);return launchInstalled(c,0);
+            c=npmcompanion::installAgent(l,argv[0],c,ramRead(prefix+"-client.pem",32768),certificate,key);npmcompanion::clearAgentStop(l);return launchInstalled(c,0);
         }
         if(!strcmp(argv[1],"start")){
             std::string executable=prefix+"-agent";npm::need(executable==argv[0],"BT010","Unexpected temporary agent executable");

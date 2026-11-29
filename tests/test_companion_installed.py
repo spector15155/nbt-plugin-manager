@@ -49,6 +49,27 @@ int main(int argc,char** argv){
  assert(npmcompanion::agentPrivate(home+"/server.pem")=="server");
  npm::writeNew(home+"/autostart","NBTPM-BT-AUTOSTART-1\n"+installed.session+"\n"+installed.digest+"\n");
  assert(npmcompanion::agentAutostart(l,installed));
+ // A staged update preserves the enrolled TLS identity and old executable.
+ std::string upgradeSource=l.root+"/dev/shmem/next-agent";
+ npm::writeNew(upgradeSource,"synthetic successor",0700);
+ npmcompanion::AgentConfig nextRequest=installed;
+ nextRequest.session=std::string(32,'c');nextRequest.digest=npm::sha(upgradeSource);
+ npmcompanion::AgentUpdate trial(l,nextRequest.session);
+ npmcompanion::AgentConfig staged=trial.prepare(upgradeSource,nextRequest);
+ assert(npmcompanion::installedAgent(l).digest==installed.digest);
+ assert(npmcompanion::agentPrivate(trial.stage+"/server.key")=="private");
+ assert(npmcompanion::agentAutostartAt(trial.stage,staged));
+ trial.activate();
+ assert(npmcompanion::installedAgent(l).digest==nextRequest.digest);
+ assert(npmcompanion::agentAt(trial.backup).digest==installed.digest);
+ trial.restore(nextRequest);
+ assert(npmcompanion::installedAgent(l).digest==installed.digest && npmcompanion::agentAutostart(l,installed));
+ assert(npmcompanion::agentPrivate(home+"/server.pem")=="server");
+ npmcompanion::removeAgentAt(trial.stage);
+ // Recover the exact previous directory if the power drops during the swap.
+ assert(npm::fileRename(home,trial.backup)==0);
+ trial.restore(nextRequest);
+ assert(npmcompanion::installedAgent(l).digest==installed.digest);
  assert(npmcompanion::claimAgentBoot(l,installed));assert(!npmcompanion::claimAgentBoot(l,installed));
  assert(unlink((l.root+"/dev/shmem/nbtpm-bt-boot-attempt").c_str())==0);
  npmcompanion::markAgentStopped(l);assert(!npmcompanion::claimAgentBoot(l,installed));

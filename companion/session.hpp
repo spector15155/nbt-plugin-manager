@@ -50,7 +50,7 @@ public:
             case Operation:{OfferData o=offer(in);in.end();out.text(inbox.state(o));break;}
             case Stop:in.end();runtime.stop();break;
             case SshStart:in.end();out.text(runtime.startSsh());break;
-            case AgentManage:{std::string action=in.text(8);in.end();npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove","BT001","Unknown agent action");AgentState state=runtime.manageAgent(action);out.number(state.installed?1:0);out.number(state.autostart?1:0);out.text(state.message);break;}
+            case AgentManage:{std::string action=in.text(8);in.end();npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove" || action=="details","BT001","Unknown agent action");AgentState state=runtime.manageAgent(action);out.number(state.installed?1:0);out.number(state.autostart?1:0);out.text(state.message);break;}
             default:throw npm::Error("BT007","Management adapter unavailable for this operation");
             }
             return response(frame,out.data);

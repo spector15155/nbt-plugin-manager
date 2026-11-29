@@ -6,6 +6,7 @@
 namespace npmcompanion {
 inline std::string agentHome(const npm::Layout& l){return l.root+"/fs/sda1/opt/nbtpm-bt";}
 struct AgentConfig {std::string session,pin,firmware,digest;};
+static const char kInstalledAgentVersion[]="0.2.4-dev";
 inline bool agentLogStat(const struct stat& s){
     bool type=S_ISREG(s.st_mode);
 #ifdef S_TYPEISSHM
@@ -18,8 +19,8 @@ inline std::string agentPrivate(const std::string& file,unsigned limit=32768){
     npm::need(s.st_uid==geteuid() && s.st_nlink==1 && (s.st_mode&07777)==0600,"BT011","Unsafe agent state: "+file);
     return npm::read(file,limit);
 }
-inline AgentConfig installedAgent(const npm::Layout& l,bool verifyBinary=true){
-    std::string home=agentHome(l);npm::path(home,true);struct stat folder;
+inline AgentConfig agentAt(const std::string& home,bool verifyBinary=true){
+    npm::path(home,true);struct stat folder;
     npm::need(lstat(home.c_str(),&folder)==0 && S_ISDIR(folder.st_mode) && folder.st_uid==geteuid() && (folder.st_mode&07777)==0700,"BT011","Install the Bluetooth agent over ENET first");
     std::string raw=agentPrivate(home+"/config",512),magic,extra;AgentConfig c;std::istringstream in(raw);
     npm::need(bool(in>>magic>>c.session>>c.pin>>c.firmware>>c.digest) && !(in>>extra) && magic=="NBTPM-INSTALLED-AGENT-1" && c.session.size()==32 && c.session.find_first_not_of("0123456789abcdef")==std::string::npos && npm::hex(c.pin) && npm::hex(c.firmware) && npm::hex(c.digest),"BT011","Invalid installed agent configuration");
@@ -27,10 +28,12 @@ inline AgentConfig installedAgent(const npm::Layout& l,bool verifyBinary=true){
     if(verifyBinary){struct stat binary=npm::regular(home+"/agent",8*1024*1024);npm::need(binary.st_uid==geteuid() && binary.st_nlink==1 && (binary.st_mode&07777)==0700 && npm::sha(home+"/agent",8*1024*1024)==c.digest,"BT011","Installed agent executable changed");}
     return c;
 }
-inline bool agentAutostart(const npm::Layout& l,const AgentConfig& c){
-    std::string file=agentHome(l)+"/autostart";if(!npm::exists(file))return false;
+inline AgentConfig installedAgent(const npm::Layout& l,bool verifyBinary=true){return agentAt(agentHome(l),verifyBinary);}
+inline bool agentAutostartAt(const std::string& home,const AgentConfig& c){
+    std::string file=home+"/autostart";if(!npm::exists(file))return false;
     npm::need(agentPrivate(file,256)=="NBTPM-BT-AUTOSTART-1\n"+c.session+"\n"+c.digest+"\n","BT011","Agent autostart setting changed");return true;
 }
+inline bool agentAutostart(const npm::Layout& l,const AgentConfig& c){return agentAutostartAt(agentHome(l),c);}
 inline bool claimAgentBoot(const npm::Layout& l,const AgentConfig& c){
     if(!agentAutostart(l,c) || npm::exists(l.root+"/dev/shmem/nbtpm-bt-stopped"))return false;
     std::string file=l.root+"/dev/shmem/nbtpm-bt-boot-attempt";
@@ -54,6 +57,17 @@ inline unsigned agentLockPid(const npm::Layout& l){
     bool ok=fstat(fd,&st)==0 && npm::privateLock(st) && fcntl(fd,F_GETLK,&lock)==0;close(fd);
     npm::need(ok,"BT011","Cannot inspect running agent");return lock.l_type==F_UNLCK?0:unsigned(lock.l_pid);
 }
+inline void prepareAgent(const std::string& stage,const std::string& executable,const AgentConfig& c,
+                         const std::string& client,const std::string& certificate,const std::string& key,bool autostart){
+    npm::need(c.session.size()==32 && npm::hex(c.pin) && npm::hex(c.firmware) && npm::hex(c.digest) && npm::sha(executable,8*1024*1024)==c.digest,"BT011","Invalid agent installation");
+    npm::need(!client.empty() && client.size()<=32768 && !certificate.empty() && certificate.size()<=32768 && !key.empty() && key.size()<=32768,"BT011","Invalid enrollment data");
+    npm::path(stage,true);npm::need(mkdir(stage.c_str(),0700)==0,"BT011","Previous agent preparation is retained");
+    npm::copyFile(executable,stage+"/agent",0700);npm::writeNew(stage+"/client.pem",client);npm::writeNew(stage+"/server.pem",certificate);npm::writeNew(stage+"/server.key",key);
+    npm::writeNew(stage+"/config","NBTPM-INSTALLED-AGENT-1\n"+c.session+"\n"+c.pin+"\n"+c.firmware+"\n"+c.digest+"\n");
+    if(autostart)npm::writeNew(stage+"/autostart","NBTPM-BT-AUTOSTART-1\n"+c.session+"\n"+c.digest+"\n");
+    agentAt(stage);
+    sync();
+}
 inline AgentConfig installAgent(const npm::Layout& l,const std::string& executable,const AgentConfig& c,const std::string& client,const std::string& certificate,const std::string& key){
     std::string home=agentHome(l);npm::path(home,true);
     if(npm::exists(home)){
@@ -63,13 +77,45 @@ inline AgentConfig installAgent(const npm::Layout& l,const std::string& executab
         return old;
     }
     npm::need(!agentLockPid(l),"BT011","Stop the current Bluetooth agent before installation");
-    npm::need(c.session.size()==32 && npm::hex(c.pin) && npm::hex(c.firmware) && npm::hex(c.digest) && npm::sha(executable,8*1024*1024)==c.digest,"BT011","Invalid agent installation");
-    npm::need(!client.empty() && client.size()<=32768 && !certificate.empty() && certificate.size()<=32768 && !key.empty() && key.size()<=32768,"BT011","Invalid enrollment data");
-    std::string stage=home+"-install-"+c.session;npm::path(stage,true);npm::need(mkdir(stage.c_str(),0700)==0,"BT011","Previous agent preparation is retained");
-    npm::copyFile(executable,stage+"/agent",0700);npm::writeNew(stage+"/client.pem",client);npm::writeNew(stage+"/server.pem",certificate);npm::writeNew(stage+"/server.key",key);
-    npm::writeNew(stage+"/config","NBTPM-INSTALLED-AGENT-1\n"+c.session+"\n"+c.pin+"\n"+c.firmware+"\n"+c.digest+"\n");
+    std::string stage=home+"-install-"+c.session;
+    prepareAgent(stage,executable,c,client,certificate,key,false);
     npm::need(npm::fileRename(stage,home)==0,"BT011","Cannot publish installed agent");return installedAgent(l);
 }
+inline bool sameEnrollment(const AgentConfig& a,const AgentConfig& b){
+    return a.session==b.session && a.pin==b.pin && a.firmware==b.firmware;
+}
+struct AgentUpdate {
+    const std::string home, stage, backup;
+    AgentUpdate(const npm::Layout& l,const std::string& operation):
+        home(agentHome(l)),stage(home+"-update-"+operation),backup(home+"-rollback"){}
+    AgentConfig prepare(const std::string& executable,const AgentConfig& request) const {
+        AgentConfig old=agentAt(home);
+        npm::need(old.pin==request.pin && old.firmware==request.firmware,"BT011","Installed agent belongs to a different phone or firmware");
+        AgentConfig next=old;next.digest=request.digest;
+        prepareAgent(stage,executable,next,agentPrivate(home+"/client.pem"),
+                     agentPrivate(home+"/server.pem"),agentPrivate(home+"/server.key"),agentAutostartAt(home,old));
+        return next;
+    }
+    void activate() const {
+        npm::need(!npm::exists(backup),"BT011","A previous Bluetooth update needs recovery");
+        npm::need(npm::fileRename(home,backup)==0,"BT011","Cannot retain the previous agent");
+        if(npm::fileRename(stage,home)!=0){
+            npm::need(npm::fileRename(backup,home)==0,"BT011","Cannot restore the previous agent directory; keep ENET connected");
+            throw npm::Error("BT011","Cannot activate the staged agent");
+        }
+        sync();
+    }
+    void restore(const AgentConfig& request) const {
+        AgentConfig old=agentAt(backup);
+        npm::need(old.pin==request.pin && old.firmware==request.firmware,"BT011","Previous agent belongs to a different enrollment");
+        if(npm::exists(home)){
+            npm::need(sameEnrollment(old,agentAt(home)),"BT011","Cannot correlate interrupted agent update");
+            npm::need(!npm::exists(stage) && npm::fileRename(home,stage)==0,"BT011","Cannot retain the failed agent trial");
+        }
+        npm::need(npm::fileRename(backup,home)==0,"BT011","Cannot restore the previous agent directory; keep ENET connected");
+        sync();
+    }
+};
 inline void setAgentAutostart(const npm::Layout& l,bool on){
     AgentConfig c=installedAgent(l);std::string file=agentHome(l)+"/autostart";
     if(on){
@@ -80,8 +126,8 @@ inline void setAgentAutostart(const npm::Layout& l,bool on){
         if(!agentAutostart(l,c))npm::writeNew(file,"NBTPM-BT-AUTOSTART-1\n"+c.session+"\n"+c.digest+"\n");
     }else if(npm::exists(file)){agentAutostart(l,c);npm::need(unlink(file.c_str())==0,"BT011","Cannot disable agent autostart");}
 }
-inline void removeAgent(const npm::Layout& l){
-    std::string home=agentHome(l);installedAgent(l);
+inline void removeAgentAt(const std::string& home){
+    agentAt(home);
     const char* names[]={"autostart","config","client.pem","server.pem","server.key","agent"};
     std::vector<std::string> entries=npm::entries(home);
     for(size_t i=0;i<entries.size();++i){bool known=false;for(unsigned j=0;j<6;++j)if(entries[i]==names[j])known=true;npm::need(known,"BT011","Unexpected file in the agent directory; nothing deleted");}
@@ -89,5 +135,6 @@ inline void removeAgent(const npm::Layout& l){
     for(unsigned i=0;i<6;++i){std::string file=home+"/"+names[i];if(npm::exists(file))npm::need(unlink(file.c_str())==0,"BT011","Agent removal incomplete: "+file);}
     npm::need(rmdir(home.c_str())==0,"BT011","Cannot remove agent directory");
 }
+inline void removeAgent(const npm::Layout& l){removeAgentAt(agentHome(l));}
 }
 #endif
