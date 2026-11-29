@@ -86,6 +86,28 @@ std::string agentInformation(const npm::Layout& layout,const npmcompanion::Agent
        <<(npmcompanion::agentAutostart(layout,c)?"on":"off")<<"\n"<<(bootReady?"observed":"unconfirmed")<<"\nEND-NBTPM-HU-OVERVIEW\n";
     return out.str();
 }
+std::string startupInformation(const npm::Layout& layout,const npmcompanion::AgentConfig& c){
+    const std::string boot=npm::storeBootSession(layout);
+    std::string manager="unknown";
+    try{
+        if(!storeAutostartObserved(layout))manager="unconfirmed";
+        else{
+            manager="attempted";
+            const std::vector<unsigned> hmi=npmcompanion::processes("HmiMain3D");
+            if(hmi.size()==1){
+                struct stat library=npm::regular(npm::fixedStorePath(layout,0),2*1024*1024);
+                npm::QnxProcess process(hmi[0]);
+                npm::modules::Observation observed=npm::modules::inspect(process,hmi[0],library.st_dev,library.st_ino);
+                if(strcmp(npm::modules::presence(observed),"present")==0 && storeAutostartObserved(layout))manager="loaded";
+            }
+        }
+    }catch(const std::exception&){}
+    bool registered=false;
+    try{registered=ramRead(layout.root+"/dev/shmem/nbtpm-bt-"+c.session+"-boot-ready",128)==c.digest+"\n";}
+    catch(const std::exception&){}
+    return "NBTPM-HU-STARTUP-1\n"+npm::shaBytes(c.session+"\n"+c.pin)+"\n"+boot+"\n"+manager+"\n"+
+           (registered?"registered":"unconfirmed")+"\nEND-NBTPM-HU-STARTUP\n";
+}
 class Backend:public npmcompanion::Runtime {
     npm::Layout layout;std::string fp;uint64_t expires;bool persistent;
 public:
@@ -125,6 +147,7 @@ public:
         if(action=="enable" || action=="disable")npmcompanion::setAgentAutostart(layout,action=="enable");
         npmcompanion::AgentConfig c=npmcompanion::installedAgent(layout);state.installed=true;state.autostart=npmcompanion::agentAutostart(layout,c);
         if(action=="details"){state.message=agentInformation(layout,c);return state;}
+        if(action=="startup"){state.message=startupInformation(layout,c);return state;}
         state.message=state.autostart?"Agent autostart enabled with the store. Store autostart must stay enabled.":"Agent autostart disabled. The current agent keeps running until stopped or the HU shuts down.";return state;
     }
 };
@@ -328,8 +351,9 @@ int main(int argc,char** argv){
             npm::need(npm::deviceFingerprint(l)==c.firmware && npmApprovedHmiProfile(c.firmware),"BT011","Installed agent firmware differs");prefix="/dev/shmem/nbtpm-bt-"+c.session;
             if(!strcmp(argv[1],"control")){
                 npm::need(argc==3,"BT011","Agent action required");std::string action=argv[2];
-                npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove" || action=="details","BT011","Unknown agent action");
+                npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove" || action=="details" || action=="startup","BT011","Unknown agent action");
                 if(action=="details"){printf("%s",agentInformation(l,c).c_str());return 0;}
+                if(action=="startup"){printf("%s",startupInformation(l,c).c_str());return 0;}
                 if(action=="enable" || action=="disable")npmcompanion::setAgentAutostart(l,action=="enable");
                 if(action=="remove"){
                     npmcompanion::setAgentAutostart(l,false);

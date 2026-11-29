@@ -114,13 +114,21 @@ public:
         }else{manifest(canonical,false);retire("store-autostart");retire("store-autostart-attempt");}
         finish(enabled?"enable":"disable");return "complete";
     }
-    void remove(){
-        OperationLock lock(l.settingsRoot);clear(true);need(pid && inactive,"PM036","HMI identity required for removal");
+    uint64_t checkRemoval()const{
+        clear(true);need(pid && inactive,"PM036","HMI identity required for removal");
         need(verifiedStoreKit(l)==kit,"PM036","Installed store changed");
+        std::string manifest=read(folder+"/NpmManager.manifest",4096);
+        need(manifest==canonicalStoreManifest(manifest) && !exists(state("store-autostart")),"PM036","Disable store autostart before removing the store");
         std::vector<std::string> expected;for(unsigned i=0;i<5;++i)expected.push_back(storeNames[i]);std::sort(expected.begin(),expected.end());
         need(entries(folder)==expected,"PM036","Unexpected files in the store folder");
         struct stat library=regular(folder+"/libNpmManager.so");uint64_t started=inactive(pid,0,library.st_dev,library.st_ino);
         need(started,"PM036","Store must be unloaded before removal; disable autostart and restart HU normally first");
+        return started;
+    }
+    void remove(){
+        OperationLock lock(l.settingsRoot);
+        uint64_t started=checkRemoval();
+        struct stat library=regular(folder+"/libNpmManager.so");
         begin("remove");std::string pluginBackup=l.root+"/fs/sda0/opt/nbtpm-removed-"+operation+"-plugin",helperBackup=l.root+"/fs/sda0/opt/nbtpm-removed-"+operation+"-helper";
         path(pluginBackup);path(helperBackup);need(!exists(pluginBackup)&&!exists(helperBackup),"PM036","Removal destination already exists");
         writeNew(state("volume-uncertain"),"store-remove "+operation+"\n");sync();
@@ -150,5 +158,31 @@ public:
     }
     const std::string& installedKit()const{return kit;}
 };
+
+inline std::string confirmedStoreLifecycle(const Layout& l,const std::string& operation,const std::string& action){
+    need(operation.size()==32 && operation.find_first_not_of("0123456789abcdef")==std::string::npos &&
+         (action=="enable" || action=="disable" || action=="remove"),"PM036","Invalid lifecycle receipt identity");
+    const std::string journal=l.settings()+"/store-lifecycle-"+operation;
+    const std::string prefix="NBTPM-STORE-LIFECYCLE-1\n"+operation+"\n"+action+"\n"+deviceFingerprint(l)+"\n";
+    const std::string intent=privateStoreText(journal+"/intent",512);
+    need(intent.size()==prefix.size()+65 && intent.compare(0,prefix.size(),prefix)==0 && intent[intent.size()-1]=='\n' &&
+         privateStoreText(journal+"/complete",64)==action+"\n","PM036","Exact lifecycle completion record is unavailable");
+    const std::string kit=intent.substr(prefix.size(),64);storeHashesForKit(kit);
+    confirmApplicationVolume(l.root+"/fs/sda0",true);
+    need(!exists(l.settingsRoot.file("volume-uncertain")),"PM036","HU volume state is unresolved");
+    if(action=="remove"){
+        for(unsigned i=0;i<9;++i){std::string file=fixedStorePath(l,i);path(file);need(!exists(file),"PM036","Store files are still present");}
+        need(!exists(l.settingsRoot.file("store-autostart")),"PM036","Store autostart is still configured");
+    }else{
+        need(verifiedStoreKit(l)==kit,"PM036","Installed store changed");
+        std::string manifest=read(fixedStorePath(l,1),4096);
+        std::string canonical=canonicalStoreManifest(manifest),grant=l.settingsRoot.file("store-autostart");
+        if(action=="enable"){
+            std::string expected="NBTPM-STORE-AUTOSTART-1\n"+deviceFingerprint(l)+"\n"+sha(l.plugins+"/NpmManager/libNpmManager.so")+"\n"+shaBytes(canonical)+"\n"+operation+"\n";
+            need(privateStoreText(grant)==expected && manifest!=canonical,"PM036","Store autostart is not enabled by this operation");
+        }else need(manifest==canonical && !exists(grant),"PM036","Store autostart is still configured");
+    }
+    return kit;
+}
 }
 #endif

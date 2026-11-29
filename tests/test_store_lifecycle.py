@@ -24,6 +24,9 @@ int main(int argc,char** argv){
  try{
   npm::Layout layout(argv[1]);
   if(mode=="receipt"){std::cout<<npm::storeReceiptArtifacts(layout,argv[3],npm::previousStoreHashes[8]);return 0;}
+  if(mode.find("check-")==0 && mode!="check-removal"){
+   std::cout<<npm::confirmedStoreLifecycle(layout,argv[3],mode.substr(6));return 0;
+  }
   if(mode=="boot-id"){std::cout<<npm::storeBootSession(layout)<<"\n";return 0;}
   if(mode=="auto-first"||mode=="auto-repeat"||mode=="auto-next"){
    npm::acquireStoreAutostart(layout,npm::deviceFingerprint(layout),std::string(32,mode=="auto-next"?'2':'1'),mode=="auto-first"?123:124,2000000000ULL);return 0;
@@ -32,6 +35,7 @@ int main(int argc,char** argv){
    npm::StoreInstall task(layout,std::string(32,'a'),123,&inactive);task.begin();task.beforeUnload();task.afterUnload();task.handoff();return 0;
   }
   npm::StoreLifecycle task(layout,argv[3],123,&inactive);
+  if(mode=="check-removal"){task.checkRemoval();return 0;}
   if(mode=="remove"||mode=="mapped")task.remove();else std::cout<<task.setAutostart(mode=="enable")<<"\n";
   return 0;
  }catch(const std::exception& error){std::cerr<<error.what()<<"\n";return 1;}
@@ -67,8 +71,8 @@ class StoreLifecycleTests(unittest.TestCase):
             (settings/'boot-trial').write_text(fp+'\n'+hashlib.sha256(self.new['NpmManager.manifest']).hexdigest()+'\n'+hashlib.sha256(self.new['libNpmManager.so']).hexdigest()+'\n')
         return root
 
-    def invoke(self, root, action, ok=True):
-        operation = os.urandom(16).hex()
+    def invoke(self, root, action, ok=True, operation=None):
+        operation = operation or os.urandom(16).hex()
         result = subprocess.run([str(self.binary), str(root), action, operation], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
         return operation, result.stdout
@@ -88,6 +92,34 @@ class StoreLifecycleTests(unittest.TestCase):
         root = self.fixture(False)
         self.invoke(root, 'enable', False)
         self.assertFalse((root/'var/opt/nbtpm/store-autostart').exists())
+
+    def test_removal_check_is_read_only_and_blocks_enabled_autostart(self):
+        root = self.fixture()
+        settings = root/'var/opt/nbtpm'
+        before = sorted(settings.iterdir())
+        self.invoke(root, 'check-removal')
+        self.assertEqual(sorted(settings.iterdir()), before)
+        self.invoke(root, 'enable')
+        self.invoke(root, 'check-removal', False)
+        self.invoke(root, 'remove', False)
+        self.invoke(root, 'disable')
+        self.invoke(root, 'check-removal')
+
+    def test_receipt_checks_original_operation_and_current_state(self):
+        root = self.fixture()
+        enabled, _ = self.invoke(root, 'enable')
+        self.invoke(root, 'check-enable', operation=enabled)
+        self.invoke(root, 'check-disable', False, enabled)
+        self.invoke(root, 'check-enable', False)
+        disabled, _ = self.invoke(root, 'disable')
+        self.invoke(root, 'check-disable', operation=disabled)
+        self.invoke(root, 'check-enable', False, enabled)
+        removed, _ = self.invoke(root, 'remove')
+        self.invoke(root, 'check-remove', operation=removed)
+        self.invoke(root, 'check-remove', False)
+        marker = root/f'var/opt/nbtpm/store-lifecycle-{removed}/complete'
+        marker.unlink()
+        self.invoke(root, 'check-remove', False, removed)
 
     def test_recent_store_disable_and_remove_use_its_own_pins(self):
         path=ROOT/'build/ui-preview/recent-manager.zip'
@@ -170,6 +202,7 @@ class StoreLifecycleTests(unittest.TestCase):
     def test_remove_program_files_preserves_other_plugins_and_metadata(self):
         root = self.fixture()
         self.invoke(root, 'enable')
+        disabled, _ = self.invoke(root, 'disable')
         registry = root/'fs/sda0/opt/nbtpm/registry'
         registry.mkdir()
         (registry/'other-plugin').write_text('keep metadata')
@@ -184,7 +217,7 @@ class StoreLifecycleTests(unittest.TestCase):
         self.assertEqual((root/f'fs/sda0/opt/nbtpm-removed-{operation}-helper/registry/other-plugin').read_text(), 'keep metadata')
         history = root/f'var/opt/nbtpm/store-lifecycle-{operation}'
         self.assertTrue((history/'boot-trial').is_file())
-        self.assertTrue((history/'store-autostart').is_file())
+        self.assertTrue((root/f'var/opt/nbtpm/store-lifecycle-{disabled}/store-autostart').is_file())
         self.invoke(root, 'reinstall')
         self.assertTrue((root/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest').is_file())
 
