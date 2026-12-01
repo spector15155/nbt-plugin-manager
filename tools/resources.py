@@ -44,8 +44,8 @@ def generate(out):
                        (47,'VersionUnknown'),(48,'UserPartition')):text_model(model,name)
     E.SubElement(models,'raDataModel',id='14')
     events=E.SubElement(app,'events');E.SubElement(events,'focusEvent',id='50',target='14')
-    states=E.SubElement(app,'hmiStates');home=E.SubElement(states,'hmiState',id='10',text='Installed plugins',textModel='15')
-    components=E.SubElement(home,'components');E.SubElement(components,'label',id='12',model='11',text='Reading installed plugins...')
+    states=E.SubElement(app,'hmiStates');home=E.SubElement(states,'hmiState',id='10',text=texts['InstalledPlugins'][1],textModel='15')
+    components=E.SubElement(home,'components');E.SubElement(components,'label',id='12',model='11',text=texts['ReadingPlugins'][1])
     properties(E.SubElement(components,'label',id='13',model='14'),p3=False)
     for i in range(ROWS):
         E.SubElement(actions,'raAction',id=str(100+i))
@@ -59,10 +59,10 @@ def generate(out):
     state=E.SubElement(states,'hmiState',id='14',parentId='10',text='Plugin settings',textModel='40');detail=E.SubElement(state,'components')
     for component,model,visible in ((78,47,True),(70,41,False),(71,42,True),(79,48,False)):
         properties(E.SubElement(detail,'label',id=str(component),model=str(model)),p3=visible)
-    for action,component,model,caption,text in ((130,72,43,5,'Load now'),(131,73,44,6,'Autostart')):
-        E.SubElement(actions,'raAction',id=str(action));checkbox=E.SubElement(detail,'checkbox',id=str(component),action=str(action),model=str(model),textModel=str(caption),text=text);properties(checkbox,p1=False)
+    for action,component,model,caption,name in ((130,72,43,5,'LoadNow'),(131,73,44,6,'Autostart')):
+        E.SubElement(actions,'raAction',id=str(action));checkbox=E.SubElement(detail,'checkbox',id=str(component),action=str(action),model=str(model),textModel=str(caption),text=texts[name][1]);properties(checkbox,p1=False)
     E.SubElement(actions,'raAction',id='132')
-    adopt=E.SubElement(detail,'button',id='77',action='132',model='7',text='Add to Manager');properties(adopt,p1=False,p3=False)
+    adopt=E.SubElement(detail,'button',id='77',action='132',model='7',text=texts['AddToManager'][1]);properties(adopt,p1=False,p3=False)
     for component,model in ((74,45),(75,46)):
         properties(E.SubElement(detail,'label',id=str(component),model=str(model)),p3=False)
     E.indent(root);(out/'NpmManager.xml').write_bytes(E.tostring(root,encoding='utf-8',xml_declaration=True))

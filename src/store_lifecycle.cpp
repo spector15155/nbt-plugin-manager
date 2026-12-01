@@ -12,6 +12,10 @@ static uint64_t inactive(unsigned pid,uint64_t started,uint64_t device,uint64_t 
 }
 int main(int argc,char** argv){
     try{
+        if(argc==2 && !strcmp(argv[1],"check-store-autostart")){
+            fputs(npm::readStoreAutostart(npm::Layout()).c_str(),stdout);
+            return 0;
+        }
         npm::need(argc==4||argc==5,"PM036","Expected action, operation and HMI PID");
         std::string action=argv[1],operation=argv[2],kit,status="complete";unsigned pid=0;char extra;
         if(action=="check-store-lifecycle"){

@@ -159,6 +159,28 @@ public:
     const std::string& installedKit()const{return kit;}
 };
 
+inline std::string readStoreAutostart(const Layout& l){
+    std::string kit,status="unknown";
+    try{
+        kit=verifiedStoreKit(l);
+        std::string manifest=read(fixedStorePath(l,1),4096);
+        std::string canonical=canonicalStoreManifest(manifest);
+        std::string grant=l.settingsRoot.file("store-autostart");
+        if(!exists(l.settingsRoot.file("volume-uncertain"))){
+            if(manifest==canonical && !exists(grant))status="off";
+            if(manifest!=canonical && exists(grant)){
+                const char* const* files=storeHashesForKit(kit);
+                std::string prefix="NBTPM-STORE-AUTOSTART-1\n"+deviceFingerprint(l)+"\n"+files[0]+"\n"+files[1]+"\n";
+                std::string saved=privateStoreText(grant);
+                if(saved.size()==prefix.size()+33 && saved.compare(0,prefix.size(),prefix)==0 &&
+                   saved.find_first_not_of("0123456789abcdef",prefix.size())==saved.size()-1 &&
+                   saved[saved.size()-1]=='\n')status="on";
+            }
+        }
+    }catch(const std::exception&){}
+    return "NBTPM-STORE-AUTOSTART-STATUS-1\n"+kit+"\n"+status+"\nEND-NBTPM-STORE-AUTOSTART-STATUS\n";
+}
+
 inline std::string confirmedStoreLifecycle(const Layout& l,const std::string& operation,const std::string& action){
     need(operation.size()==32 && operation.find_first_not_of("0123456789abcdef")==std::string::npos &&
          (action=="enable" || action=="disable" || action=="remove"),"PM036","Invalid lifecycle receipt identity");

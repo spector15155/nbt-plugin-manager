@@ -126,6 +126,26 @@ class StoreInstallTests(unittest.TestCase):
     self.run_install(root)
     self.assertEqual((history/'completed-install-attempt').read_text(),intent)
     self.assertIn(self.digest,(settings/'store-install-attempt').read_text())
+ def test_delivered_0110_kit_upgrades_without_removal(self):
+    path=ROOT/'build/ui-preview/release-0110-manager.zip'
+    if not path.is_file():self.skipTest('Exact 0.1.10 kit required')
+    with zipfile.ZipFile(path) as z:kit={n:z.read(n) for n in z.namelist()}
+    root=self.fixture(kit=kit)
+    settings,history,intent=self.completed_installation(root,kit)
+    self.run_install(root,'review-only')
+    self.run_install(root)
+    self.assertEqual((history/'completed-install-attempt').read_text(),intent)
+    self.assertIn(self.digest,(settings/'store-install-attempt').read_text())
+ def test_delivered_0111_kit_upgrades_without_removal(self):
+    path=ROOT/'build/ui-preview/release-0111-manager.zip'
+    if not path.is_file():self.skipTest('Exact 0.1.11 kit required')
+    with zipfile.ZipFile(path) as z:kit={n:z.read(n) for n in z.namelist()}
+    root=self.fixture(kit=kit)
+    settings,history,intent=self.completed_installation(root,kit)
+    self.run_install(root,'review-only')
+    self.run_install(root)
+    self.assertEqual((history/'completed-install-attempt').read_text(),intent)
+    self.assertIn(self.digest,(settings/'store-install-attempt').read_text())
  def test_recent_predecessor_completed_history_upgrades_and_retains_backup(self):
     kit=self.recent_kit();r=self.fixture(kit=kit)
     settings,history,intent=self.completed_installation(r,kit)

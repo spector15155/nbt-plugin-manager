@@ -23,6 +23,7 @@ int main(int argc,char** argv){
  mode=argv[2];umask(0077);
  try{
   npm::Layout layout(argv[1]);
+  if(mode=="autostart-status"){std::cout<<npm::readStoreAutostart(layout);return 0;}
   if(mode=="receipt"){std::cout<<npm::storeReceiptArtifacts(layout,argv[3],npm::previousStoreHashes[8]);return 0;}
   if(mode.find("check-")==0 && mode!="check-removal"){
    std::cout<<npm::confirmedStoreLifecycle(layout,argv[3],mode.substr(6));return 0;
@@ -92,6 +93,17 @@ class StoreLifecycleTests(unittest.TestCase):
         root = self.fixture(False)
         self.invoke(root, 'enable', False)
         self.assertFalse((root/'var/opt/nbtpm/store-autostart').exists())
+
+    def test_autostart_readback_checks_manifest_and_grant(self):
+        root = self.fixture()
+        settings = root/'var/opt/nbtpm'
+        before = sorted(settings.iterdir())
+        self.assertEqual(self.invoke(root, 'autostart-status')[1].splitlines()[2], 'off')
+        self.assertEqual(sorted(settings.iterdir()), before)
+        self.invoke(root, 'enable')
+        self.assertEqual(self.invoke(root, 'autostart-status')[1].splitlines()[2], 'on')
+        (settings/'store-autostart').write_text('invalid grant')
+        self.assertEqual(self.invoke(root, 'autostart-status')[1].splitlines()[2], 'unknown')
 
     def test_removal_check_is_read_only_and_blocks_enabled_autostart(self):
         root = self.fixture()

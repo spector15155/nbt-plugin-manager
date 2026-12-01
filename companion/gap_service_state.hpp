@@ -5,10 +5,14 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <errno.h>
 #include <string>
 #include <vector>
 
 namespace npm_companion {
+
+// QNX can report either error while a driver-owned SPP node is absent.
+inline bool sppNodeMissing(int error) { return error==ENOENT || error==ENODEV; }
 
 static const char kDebugServiceName[] = "NbtStoreDebug";
 static const char kDebugServiceUuid[] = "f861b20a-c7b1-4cf3-8908-59b049a1b8d0";

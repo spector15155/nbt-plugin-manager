@@ -117,6 +117,10 @@ static void longInitialWindowAndRearm() {
 }
 
 int main() {
+    assert(sppNodeMissing(ENOENT));
+    assert(sppNodeMissing(ENODEV));
+    assert(!sppNodeMissing(EACCES));
+    assert(!sppNodeMissing(EIO));
     assert(npm_companion::carDialSelfCheck() == 0);
     successfulCorrelation(); expectedPhoneAndUuidCase(); otherTrafficStaysUp(); invalidInputsAndTimeouts(); longInitialWindowAndRearm();
     puts("gap service state tests passed");

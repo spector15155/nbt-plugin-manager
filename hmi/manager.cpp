@@ -107,7 +107,7 @@ bool lastRunVersion(const npm::uicatalog::Row& row){return row.version.compare(0
 std::string rowLabel(const npm::uicatalog::Row& row){
     std::string name=npm::uicatalog::name(row);
     if(row.version!="unknown" && !lastRunVersion(row) && name.size()+row.version.size()+3<=30)
-        name+=" \xC2\xB7 "+row.version;
+        name+=" - "+row.version;
     return name;
 }
 void renderPage(){
@@ -124,7 +124,7 @@ void renderPage(){
         return;
     }
     size_t first=page*PageRows+1,last=std::min(first+PageRows-1,catalog.rows.size());
-    std::ostringstream count;count<<first<<"\xE2\x80\x93"<<last<<" / "<<catalog.rows.size();
+    std::ostringstream count;count<<first<<"-"<<last<<" / "<<catalog.rows.size();
     if(catalog.omitted)count<<" (+"<<catalog.omitted<<")";
     listMessage(catalog.omitted?text::PluginsOmitted:text::None,count.str());
 }

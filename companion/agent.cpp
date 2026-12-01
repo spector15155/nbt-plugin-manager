@@ -7,7 +7,6 @@
 #include "store_commit.hpp"
 #include "nbtpkg_install.hpp"
 #include "gap_service.hpp"
-#include "spp_gate.hpp"
 #include "tls_stream.h"
 #include "lease_lock.hpp"
 #include "installed_agent.hpp"
@@ -188,8 +187,6 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         client=npmcompanion::agentPrivate(npmcompanion::agentHome(layout)+"/client.pem");certificate=npmcompanion::agentPrivate(npmcompanion::agentHome(layout)+"/server.pem");key=npmcompanion::agentPrivate(npmcompanion::agentHome(layout)+"/server.key");
     }else{client=ramRead(prefix+"-client.pem",32768);npm::need(nbt_companion::CreateServerIdentity(certificate,key,error),"BT010","Cannot create secure identity: "+error);}
     ramText(prefix+"-server.pem",certificate,persistent && npm::exists(prefix+"-server.pem"));
-    npm_companion::SppGate mediaGate;std::string gateError;
-    npm::need(mediaGate.attach("/dev/btspp0",&gateError),"BT010",gateError.empty()?std::string("Bluetooth media gate did not attach"):gateError);
     npm_companion::GapService gap;npm_companion::StartGuard guard;guard.nbtAadAbsent=true;
     npm::need(gap.start(guard),"BT010",gap.lastError());uint64_t expires=persistent?~uint64_t(0):npmcompanion::nowMs()+ttl*1000ULL,readyDeadline=npmcompanion::nowMs()+15000;
     while(!gap.registered() && !stopped && npmcompanion::nowMs()<readyDeadline){npm::need(gap.state()!=npm_companion::Failed,"BT010",gap.lastError());usleep(100000);}

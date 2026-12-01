@@ -49,9 +49,12 @@ bool deviceNodes(std::vector<NodeIdentity>& out, std::string& error) {
         struct stat st;
         if (lstat(path, &st) == 0) {
             out.push_back(NodeIdentity(path, uint64_t(st.st_dev), uint64_t(st.st_ino)));
-        } else if (errno != ENOENT) {
-            error = std::string("cannot inspect ") + path + ": " + strerror(errno);
-            return false;
+        } else {
+            const int failure=errno;
+            if (!sppNodeMissing(failure)) {
+                error = std::string("cannot inspect ") + path + ": " + strerror(failure);
+                return false;
+            }
         }
     }
     return true;
