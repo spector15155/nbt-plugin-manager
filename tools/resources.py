@@ -8,7 +8,7 @@ import zipfile
 import xml.etree.ElementTree as E
 
 ROOT=Path(__file__).resolve().parents[1]
-ROWS=8
+ROWS=32
 IMAGES={55001:'store',55002:'android-auto',55003:'plugin',55004:'system'}
 LANGUAGES={'en-UK':'English (UK)','en-US':'English (US)','de':'Deutsch',
            'es-ES':'Espanol','es-US':'Espanol (US)','fr-FR':'Francais','fr-CA':'Francais (CA)',
@@ -39,7 +39,7 @@ def generate(out):
     text_model(3,'Store');E.SubElement(models,'imageIdModel',id='4',imageId='55001')
     E.SubElement(models,'raPreviewModel',id='13',modelType='StatePreview',previewState='10')
     # No on-screen Back on plugin details: iDrive controller / parentId handles return.
-    for model,name in ((5,'LoadNow'),(6,'Autostart'),(7,'AddToManager'),(8,'Previous'),(9,'Next'),
+    for model,name in ((5,'LoadNow'),(6,'Autostart'),(7,'AddToManager'),
                        (11,'ReadingPlugins'),(15,'InstalledPlugins'),(42,'Unmanaged'),(45,'AdoptHint'),
                        (47,'VersionUnknown'),(48,'UserPartition')):text_model(model,name)
     E.SubElement(models,'raDataModel',id='14')
@@ -48,19 +48,19 @@ def generate(out):
     components=E.SubElement(home,'components');E.SubElement(components,'label',id='12',model='11',text=texts['ReadingPlugins'][1])
     properties(E.SubElement(components,'label',id='13',model='14'),p3=False)
     for i in range(ROWS):
-        E.SubElement(actions,'raAction',id=str(100+i))
-        E.SubElement(models,'raDataModel',id=str(20+i));E.SubElement(models,'imageIdModel',id=str(30+i),imageId='55003')
-        row=E.SubElement(components,'button',id=str(60+i),model=str(20+i),imageModel=str(30+i),action=str(100+i))
+        E.SubElement(actions,'raAction',id=str(320+i))
+        E.SubElement(models,'raDataModel',id=str(200+i));E.SubElement(models,'imageIdModel',id=str(240+i),imageId='55003')
+        row=E.SubElement(components,'button',id=str(280+i),model=str(200+i),imageModel=str(240+i),action=str(320+i))
         properties(row,p1=False,p3=False)
-    for action,component,model in ((120,68,8),(121,69,9)):
-        E.SubElement(actions,'raAction',id=str(action));button=E.SubElement(components,'button',id=str(component),model=str(model),action=str(action));properties(button,p1=False,p3=False)
     for model in (40,41,46):E.SubElement(models,'raDataModel',id=str(model))
-    for model in (43,44):E.SubElement(models,'raBoolModel',id=str(model))
+    E.SubElement(models,'raBoolModel',id='44')
     state=E.SubElement(states,'hmiState',id='14',parentId='10',text='Plugin settings',textModel='40');detail=E.SubElement(state,'components')
     for component,model,visible in ((78,47,True),(70,41,False),(71,42,True),(79,48,False)):
         properties(E.SubElement(detail,'label',id=str(component),model=str(model)),p3=visible)
-    for action,component,model,caption,name in ((130,72,43,5,'LoadNow'),(131,73,44,6,'Autostart')):
-        E.SubElement(actions,'raAction',id=str(action));checkbox=E.SubElement(detail,'checkbox',id=str(component),action=str(action),model=str(model),textModel=str(caption),text=texts[name][1]);properties(checkbox,p1=False)
+    E.SubElement(actions,'raAction',id='130')
+    properties(E.SubElement(detail,'button',id='72',action='130',model='5'),p1=False,p3=False)
+    E.SubElement(actions,'raAction',id='131')
+    properties(E.SubElement(detail,'checkbox',id='73',action='131',model='44',textModel='6',text=texts['Autostart'][1]),p1=False,p3=False)
     E.SubElement(actions,'raAction',id='132')
     adopt=E.SubElement(detail,'button',id='77',action='132',model='7',text=texts['AddToManager'][1]);properties(adopt,p1=False,p3=False)
     for component,model in ((74,45),(75,46)):

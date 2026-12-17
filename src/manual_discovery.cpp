@@ -100,6 +100,26 @@ uint64_t inactiveStore(unsigned pid,uint64_t started,uint64_t dev,uint64_t ino){
     npm::need(!strcmp(npm::modules::presence(o),"not_observed") && (!started || started==o.before.started),"PM029","Store is loaded or HMI module coverage is incomplete. Restart HU normally, leave the store unopened and retry before any installation attempt.");
     return o.before.started;
 }
+uint64_t hotStoreCheck(unsigned pid,uint64_t started,uint64_t dev,uint64_t ino){
+    npm::QnxProcess process(pid);
+    npm::modules::Observation observation=npm::modules::inspect(process,pid,dev,ino);
+    npm::need(observation.processStable && observation.before.started &&
+              (!started || observation.before.started==started) &&
+              (strcmp(npm::modules::presence(observation),"unknown")!=0),
+              "PM029","Cannot verify the HMI and Manager mapping before unload");
+    return observation.before.started;
+}
+uint64_t hotStoreUnmapped(unsigned pid,uint64_t started,uint64_t dev,uint64_t ino){
+    for(unsigned attempt=0;attempt<8;++attempt){
+        npm::QnxProcess process(pid);
+        npm::modules::Observation observation=npm::modules::inspect(process,pid,dev,ino);
+        npm::need(observation.processStable && observation.before.started==started,
+                  "PM029","HMI changed during Manager unload");
+        if(!strcmp(npm::modules::presence(observation),"not_observed"))return started;
+        usleep(250000);
+    }
+    throw npm::Error("PM029","Manager mapping remained present or unconfirmed after unload. Files were not replaced.");
+}
 bool unloadAccepted();
 #else
 npm::RegisteredStart* registeredTrial=0;
@@ -676,7 +696,7 @@ int main(int argc, char** argv) {
     if(argc!=3 || strcmp(argv[1],"unload-store"))return 1;
     bool permissionOnly=false;
 #elif defined(NBTPM_STORE_INSTALL)
-    if(argc!=4 || (strcmp(argv[1],"install-store") && strcmp(argv[1],"start-store") && strcmp(argv[1],"review-store")))return 1;
+    if(argc!=4 || (strcmp(argv[1],"install-store") && strcmp(argv[1],"install-store-live") && strcmp(argv[1],"start-store") && strcmp(argv[1],"review-store") && strcmp(argv[1],"recover-store-preparation")))return 1;
     sessionStartMode=!strcmp(argv[1],"start-store");
     bool permissionOnly=false;
 #elif defined(NBTPM_REGISTERED_CHECK)
@@ -729,8 +749,17 @@ int main(int argc, char** argv) {
             printf("NBTPM-STORE-REVIEW-1\nstatus=%s\nkit_digest=%s\nhmi_pid=%lu\nhmi_start_ns=%llu\nhistorical_unload=%u\npersistent_writes=0\nruntime_requests=0\nreason=%.600s\nEND-NBTPM-STORE-REVIEW\n",result.c_str(),npm::storeKitDigest,selectedPid,(unsigned long long)started,historical?1U:0U,reason.c_str());
             return 0;
         }
+        if(!strcmp(argv[1],"recover-store-preparation")){
+            npm::StoreInstall recovered(npm::Layout(),argv[2],unsigned(selectedPid),inactiveStore,0,true);
+            printf("NBTPM-STORE-PREPARATION-RECOVERED-1\n%s\n",argv[2]);return 0;
+        }
         if(sessionStartMode)sessionTrial=new npm::StoreSessionStart(npm::Layout(),argv[2],unsigned(selectedPid),inactiveStore);
-        else {registeredTrial=new npm::StoreInstall(npm::Layout(),argv[2],unsigned(selectedPid),inactiveStore);if(registeredTrial->isCurrent())finish("already_installed");}
+        else {
+            bool live=!strcmp(argv[1],"install-store-live");
+            registeredTrial=new npm::StoreInstall(npm::Layout(),argv[2],unsigned(selectedPid),
+                    live?hotStoreUnmapped:inactiveStore,live?hotStoreCheck:0);
+            if(registeredTrial->isCurrent())finish("already_installed");
+        }
 #else
         stage("registered_preflight");registeredTrial=new npm::RegisteredStart(npm::Layout());
 #endif

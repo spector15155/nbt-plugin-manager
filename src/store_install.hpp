@@ -13,13 +13,12 @@
 extern char** environ;
 #endif
 namespace npm {
-// A fixed old/new kit transaction. The inactive check is repeated before each
-// lifecycle boundary. No active unload, arbitrary package, reset or replay.
+// A fixed old/new kit transaction. Publication always requires confirmed unmapping.
 class StoreInstall {
 public:
     typedef uint64_t (*Inactive)(unsigned,uint64_t,uint64_t,uint64_t);
 private:
-    Layout l; unsigned pid; uint64_t started; Inactive inactive;
+    Layout l; unsigned pid; uint64_t started; Inactive inactive, beforeUnloadCheck;
     OperationLock* lock;
     std::string operation, source, plugin, tx, history, fp;
     const char* const* baseline;
@@ -63,10 +62,10 @@ private:
         }
         for(unsigned i=0;i<9;++i){trusted(installed(i),2*1024*1024);need(storeFileDigest(installed(i),i)==baseline[i],"PM029","Only the exact reviewed baseline can be upgraded");}
     }
-    void processCheck(){
+    void processCheck(bool requireUnmapped=false){
         uint64_t dev=0,ino=0;struct stat s;
         if(exists(plugin+"/libNpmManager.so")){s=regular(plugin+"/libNpmManager.so");dev=s.st_dev;ino=s.st_ino;}
-        uint64_t observed=inactive(pid,started,dev,ino);need(observed!=0 && (!started || observed==started),"PM029","HMI changed; restart the operation without replaying a trial");started=observed;
+        uint64_t observed=(requireUnmapped?inactive:beforeUnloadCheck)(pid,started,dev,ino);need(observed!=0 && (!started || observed==started),"PM029","HMI changed; restart the operation without replaying a trial");started=observed;
     }
     void staged() const {
         for(unsigned i=0;i<9;++i){
@@ -94,8 +93,8 @@ private:
     void journal(const char* phase) const {
         writeNew(history+"/"+phase,"NBTPM-STORE-INSTALL-1\n"+operation+"\n"+storeKitDigest+"\n");sync();
     }
-    void beforePublication(){
-        stopChecks();processCheck();need(deviceFingerprint(l)==fp,"PM029","Firmware changed");
+    void beforePublication(bool requireUnmapped=false){
+        stopChecks();processCheck(requireUnmapped);need(deviceFingerprint(l)==fp,"PM029","Firmware changed");
         if(fresh){absent(plugin);absent(l.state);}else checkOld();
     }
     static void preparationDirectory(const std::string& p,bool allow755){
@@ -172,7 +171,7 @@ private:
         need(fileRename(state("store-install-attempt"),destination)==0,"PM029","Cannot preserve completed installation intent");sync();
         fprintf(stderr,"NBTPM-STORE-PREVIOUS-1 archived=%s kit=%s installed_files_verified=1 application_readonly=1\n",destination.c_str(),digest.c_str());
     }
-    void archiveEarlyPreparation(){
+    void archiveEarlyPreparation(bool explicitRecovery=false){
         if(!exists(state("store-install-attempt")) && !exists(history) && !exists(state("volume-uncertain")))return;
         // Only an unchanged old installation and the sole preparing journal can
         // qualify. Existing staging must be complete and match both pinned kits.
@@ -185,24 +184,43 @@ private:
         need(privateText(l.configPath(),4096)=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM029","Device profile changed");
         std::istringstream intent(privateText(state("store-install-attempt"),512));std::string magic,digest,oldOperation,extra;
         need(bool(intent>>magic>>digest>>oldOperation) && !(intent>>extra) && magic=="NBTPM-STORE-INSTALL-1" && digest==storeKitDigest &&
-             oldOperation.size()==32 && oldOperation.find_first_not_of("0123456789abcdef")==std::string::npos && oldOperation!=operation,
+             oldOperation.size()==32 && oldOperation.find_first_not_of("0123456789abcdef")==std::string::npos && (explicitRecovery?oldOperation==operation:oldOperation!=operation),
              "PM029","Unrecognized previous preparation intent");
         std::string oldTx=l.root+"/fs/sda0/opt/nbtpm-store-"+oldOperation;
-        absent(tx);path(history,true);struct stat folder;
+        if(!explicitRecovery)absent(tx);
+        path(history,true);struct stat folder;
         need(lstat(history.c_str(),&folder)==0 && S_ISDIR(folder.st_mode) && folder.st_uid==geteuid() && (folder.st_mode&07777)==0700,"PM029","Untrusted preparation journal directory");
         std::vector<std::string> phases=entries(history);
         need(phases.size()==1 && phases[0]=="preparing","PM029","Preparation advanced or journal is incomplete; no automatic recovery");
         need(privateText(history+"/preparing",512)=="NBTPM-STORE-INSTALL-1\n"+oldOperation+"\n"+storeKitDigest+"\n" &&
              privateText(state("volume-uncertain"),512)=="store-install "+oldOperation+"\n","PM029","Preparation records differ");
-        bool retained=checkedPreparation(oldTx);
+        bool retained=explicitRecovery?exists(oldTx):checkedPreparation(oldTx);
+        if(explicitRecovery && retained){
+            preparationDirectory(oldTx,false);
+            std::vector<std::string> folders=entries(oldTx);
+            for(size_t i=0;i<folders.size();++i){
+                const std::string& folder=folders[i];
+                unsigned first=folder=="new-plugin"?0:5,end=folder=="new-plugin"?5:9;
+                need(folder=="new-plugin" || folder=="new-helper" || folder=="old-helper","PM029","Unexpected staging directory");
+                const std::string dir=oldTx+"/"+folder;
+                preparationDirectory(dir,true);
+                std::vector<std::string> names=entries(dir);
+                for(size_t a=0;a<names.size();++a){
+                    unsigned b=first;
+                    while(b<end && names[a]!=storeNames[b])++b;
+                    need(b<end,"PM029","Unexpected staging file");
+                    trusted(dir+"/"+names[a],2*1024*1024);
+                }
+            }
+        }
         // A complete isolated preparation plus the sole initial journal proves
         // begin() could not return and no unload request could be sent. Restore
         // RO only after validating that state; never use this for partial copies.
-        if(retained){sync();mountApp(false);}
+        if(retained && !explicitRecovery){sync();mountApp(false);}
         confirmApplicationVolume(l.root+"/fs/sda0",true);
         stopChecks(true);processCheck();checkOld();need(deviceFingerprint(l)==fp,"PM029","Firmware changed after preparation validation");
         for(unsigned i=0;i<3;++i)need(privateText(state(markers[i]),4096)==oldState[i],"PM029","Previous trial changed after preparation validation");
-        if(retained)need(checkedPreparation(oldTx),"PM029","Preparation disappeared");else absent(oldTx);
+        if(retained){if(!explicitRecovery)need(checkedPreparation(oldTx),"PM029","Preparation disappeared");}else absent(oldTx);
         std::string archive=l.settings()+"/store-aborted-"+oldOperation;absent(archive);
         if(retained)writeNew(history+"/staging-retained",oldTx+"\n");
         writeNew(history+"/aborted-before-unload","NBTPM-STORE-ABORT-1\n"+oldOperation+"\n"+storeKitDigest+"\n");sync();
@@ -212,7 +230,7 @@ private:
         fprintf(stderr,"NBTPM-STORE-ABORT-1 archived=%s old_files_verified=1 application_readonly=1 staging_retained=%u\n",archive.c_str(),unsigned(retained));
     }
 public:
-    StoreInstall(const Layout& layout,const std::string& id,unsigned process,Inactive check):l(layout),pid(process),started(0),inactive(check),lock(0),operation(id),baseline(previousStoreHashes),fresh(false),current(false),begun(false),published(false),handed(false){
+    StoreInstall(const Layout& layout,const std::string& id,unsigned process,Inactive check,Inactive preUnload=0,bool recoverPreparation=false):l(layout),pid(process),started(0),inactive(check),beforeUnloadCheck(preUnload?preUnload:check),lock(0),operation(id),baseline(previousStoreHashes),fresh(false),current(false),begun(false),published(false),handed(false){
         need(operation.size()==32 && operation.find_first_not_of("0123456789abcdef")==std::string::npos && pid>0 && inactive,"PM029","Invalid fixed installer identity");
         plugin=l.plugins+"/NpmManager";source=l.root+"/dev/shmem/npm-"+operation;
         tx=l.root+"/fs/sda0/opt/nbtpm-store-"+operation;
@@ -221,12 +239,14 @@ public:
 #ifndef NBTPM_HOST
         need(fp=="fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df82408f2" && npmApprovedHmiProfile(fp),"PM029","This HU firmware has not been reviewed");
 #endif
-        if(matchesNew()){
+        if(!recoverPreparation && matchesNew()){
             absent(state("volume-uncertain"));absent(l.state+"/pending");
             need(exists(history+"/load-intent"),"PM029","Files match but the installation journal is incomplete; no retry");
             current=true;return;
         }
-        staged();processCheck();stopChecks(true);absent(tx);
+        if(!recoverPreparation)staged();
+        processCheck();stopChecks(true);
+        if(!recoverPreparation)absent(tx);
         fresh=!exists(plugin) && !exists(l.state);
         if(!fresh){
             baseline=storeHashesForKit(verifiedStoreKit(l));
@@ -243,6 +263,11 @@ public:
             std::istringstream previous(oldState[1]);std::string magic,previousFp,extra;long issued=0;
             need(bool(previous>>magic>>previousFp>>issued) && !(previous>>extra) && magic=="NBTPM-BOOT-ATTEMPT-1" && previousFp==fp && issued>0 && issued<=2147483647L && issued<=(long)time(NULL),"PM029","Previous checkpoint identity differs");
             need(privateText(l.configPath(),4096)=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM029","Unexpected device profile");
+        }
+        if(recoverPreparation){
+            need(!fresh && !matchesNew(),"PM029","Previous installed version required for preparation recovery");
+            archiveEarlyPreparation(true);
+            return;
         }
         archiveCompletedInstallation();archiveEarlyPreparation();stopChecks();absent(state("store-install-attempt"));absent(history);
     }
@@ -274,7 +299,7 @@ public:
     // Invoked only after a correlated unload success, or ErrorAck 4 on a fresh
     // installation where both manager destinations were absent before the request.
     void afterUnload(){
-        need(begun && !published,"PM029","Unexpected publication transition");beforePublication();
+        need(begun && !published,"PM029","Unexpected publication transition");beforePublication(true);
         const char* markers[]={"boot-trial","boot-attempt","hmi-attempt"};
         for(unsigned i=0;i<3 && !fresh;++i)need(privateText(state(markers[i]),4096)==oldState[i],"PM029","Previous trial changed");
         journal("publishing");writeNew(state("volume-uncertain"),"store-install "+operation+"\n");sync();
@@ -306,7 +331,7 @@ public:
     }
     void handoff(){
         need(published && !handed && lock,"PM029","Cannot load without a verified publication");
-        need(matchesNew() && deviceFingerprint(l)==fp,"PM029","Installed kit changed before load");processCheck();
+        need(matchesNew() && deviceFingerprint(l)==fp,"PM029","Installed kit changed before load");processCheck(true);
         journal("load-intent");lock->releaseChecked();handed=true;
     }
 };

@@ -173,14 +173,27 @@ struct TlsStream::Impl {
     static int Recv(void* opaque, unsigned char* buffer, size_t length) {
         Impl* self = static_cast<Impl*>(opaque);
         if (length > static_cast<size_t>(kMaxIo)) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+#ifdef __QNXNTO__
+        // The nonblocking RFCOMM node pulls pending bytes from the Bluetooth
+        // stack on read. Waiting for POLLIN first can strand the ClientHello.
+        int remaining = self->RemainingMs();
+        if (remaining == 0) return MBEDTLS_ERR_SSL_TIMEOUT;
+        ssize_t n = read(self->fd, buffer, length);
+        if (n < 0 && errno == EINTR) return MBEDTLS_ERR_SSL_WANT_READ;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            usleep((remaining < 10 ? remaining : 10) * 1000);
+            return MBEDTLS_ERR_SSL_WANT_READ;
+        }
+#else
         int ready = self->Wait(POLLIN);
         if (ready == 0) return MBEDTLS_ERR_SSL_TIMEOUT;
         if (ready < 0)
             return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
         ssize_t n;
         do { n = read(self->fd, buffer, length); } while (n < 0 && errno == EINTR);
-        if (n == 0) return MBEDTLS_ERR_SSL_CONN_EOF;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return MBEDTLS_ERR_SSL_WANT_READ;
+#endif
+        if (n == 0) return MBEDTLS_ERR_SSL_CONN_EOF;
         return n > 0 ? static_cast<int>(n) : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
     }
     bool Fail(const std::string& message) { error = message; return false; }

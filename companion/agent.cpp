@@ -122,7 +122,7 @@ public:
                 }catch(const std::exception&){}
             }
         }
-        out.mutations=out.mapping==0 && (persistent || out.seconds>0);return out;
+        out.mutations=(out.mapping==0 || (out.mapping==1 && !out.storeDigest.empty())) && (persistent || out.seconds>0);return out;
     }
     npm::uicatalog::Catalog inventory(){return npm::uicatalog::collect(layout);}
     void validateArchive(const npmcompanion::OfferData& offer,const std::string& archive){

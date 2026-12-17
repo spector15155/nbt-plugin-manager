@@ -199,11 +199,11 @@ struct GapService::Impl {
     enum DialPhase { DialIdle, DialDevices, DialConnect, DialNode };
     DialPhase dialPhase;
     std::string dialAddress, dunAddress;
-    uint64_t dialNotBefore, knockUntil, nextDial, dunUntil;
+    uint64_t dialNotBefore, knockUntil, nextDial, dunUntil, nextPresencePoll;
     bool dialHanded, dialBusy;
     Impl() : client(NULL), cleanupClient(NULL), registered(false), registrationAttempted(false), registrationComplete(false),
         deregisterDone(false), deregisterError(0xffffffffu), dialPhase(DialIdle), dialNotBefore(0), knockUntil(0),
-        nextDial(0), dunUntil(0), dialHanded(false), dialBusy(false) {
+        nextDial(0), dunUntil(0), nextPresencePoll(0), dialHanded(false), dialBusy(false) {
         pthread_mutex_init(&mutex, NULL);
     }
     ~Impl() { pthread_mutex_destroy(&mutex); }
@@ -224,13 +224,17 @@ struct GapService::Impl {
         if (type == 0x200 && id == kRspDeviceListGet) {
             if (dialPhase != DialDevices || !dialBusy) return true;
             std::vector<SeenPhone> phones;
-            bool eligible=parsePhones(payload,len,true,&phones) && isConnectedPhone(phones,dialAddress);
+            bool parsed=parsePhones(payload,len,true,&phones);
+            bool discovery=dialAddress.empty();
+            if(discovery && parsed && phones.size()==1)dialAddress=phones[0].address;
+            bool eligible=parsed && !dialAddress.empty() && isConnectedPhone(phones,dialAddress);
+            if(discovery && eligible){printf("[GapService] one connected paired phone; trying reverse RFCOMM\n");fflush(stdout);}
             dialBusy=false;
             dialPhase=eligible?DialConnect:DialIdle;
             dialNotBefore=0;
             if(!eligible){
                 knockUntil=0;
-                printf("[GapService] readiness signal ignored: phone is not connected with a pairing key\n");
+                if(!discovery)printf("[GapService] readiness signal ignored: phone is not connected with a pairing key\n");
                 fflush(stdout);
             }
             return true;
@@ -314,7 +318,7 @@ struct GapService::Impl {
             } else if (!ok) {
                 self->error = "NbtStoreDebug registration was not accepted";
             }
-        } else if (type == 0x204 && (id == kGapServiceRequest || id == kGapServiceRequestComplete || id == kGapServiceRequestError)) {
+        } else if (serviceRequestMessage(type,id)) {
             std::string address, service;
             if(parseAddressService(payload,len,id,address,service)){
                 uint64_t now=monotonicMs();
@@ -327,7 +331,7 @@ struct GapService::Impl {
                     if(id==kGapServiceRequest && !peer.empty() && now>=self->dunUntil){
                         self->dunAddress=peer;self->dunUntil=now+4000;
                     }else if(id!=kGapServiceRequest && peer==self->dunAddress){
-                        if(id==kGapServiceRequestError && now<self->dunUntil)self->queueDial(peer,now,"DUN request closed");
+                        if(now<self->dunUntil)self->queueDial(peer,now,"DUN request closed");
                         self->dunAddress.clear();self->dunUntil=0;
                     }
                 }
@@ -549,6 +553,13 @@ bool GapService::pollCarLink(Candidate& out) {
         }
         pthread_mutex_unlock(&impl_->mutex);
         return false;
+    }
+    if(!impl_->dialBusy && impl_->dialPhase==Impl::DialIdle && !impl_->knockUntil &&
+            now>=impl_->nextPresencePoll && now>=impl_->nextDial){
+        impl_->nextPresencePoll=now+12000;
+        impl_->dialAddress.clear();
+        impl_->dialNotBefore=now;
+        impl_->knockUntil=now+kKnockWindowMs;
     }
     if (impl_->dialBusy || !impl_->knockUntil || now >= impl_->knockUntil || now < impl_->dialNotBefore) {
         if(!impl_->dialBusy && impl_->knockUntil && now>=impl_->knockUntil){

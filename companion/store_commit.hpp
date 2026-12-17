@@ -55,7 +55,7 @@ inline std::string commitStore(const OfferData& offer,const std::string& archive
         ram.file(executable,std::string((const char*)npmBtInstaller,npmBtInstallerSize),0700);
         int channel[2];npm::need(pipe(channel)==0,"BT009","Cannot create installer output channel");int null=open("/dev/null",O_RDWR);if(null<0){close(channel[0]);close(channel[1]);throw npm::Error("BT009","Null stream unavailable");}
         std::string pid;{std::ostringstream s;s<<hmi[0];pid=s.str();}
-        char* args[]={(char*)executable.c_str(),(char*)"install-store",(char*)offer.operation.c_str(),(char*)pid.c_str(),0};
+        char* args[]={(char*)executable.c_str(),(char*)"install-store-live",(char*)offer.operation.c_str(),(char*)pid.c_str(),0};
         char* env[]={(char*)"PATH=/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin",(char*)"LD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib",(char*)"LC_ALL=C",0};
         int map[]={null,channel[1],2};inheritance inherited;memset(&inherited,0,sizeof(inherited));inherited.flags=SPAWN_SETSIGMASK|SPAWN_SETSIGDEF;sigemptyset(&inherited.sigmask);sigfillset(&inherited.sigdefault);
         pid_t child=spawn(executable.c_str(),3,map,&inherited,args,env);close(null);close(channel[1]);

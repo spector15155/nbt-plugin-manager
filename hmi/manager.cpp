@@ -68,8 +68,7 @@ void listMessage(text::Id label,const std::string& detail=std::string()){
     app->updateModel(14,detail.c_str());
     property(13,3,!detail.empty());
 }
-enum { PageRows=8 };
-unsigned page=0,selected=0,rowSlots[PageRows];
+unsigned selected=0,rowSlots[npm::uicatalog::MaxRows];
 bool catalogReady=false,readerAttempted=false;
 pid_t controlChild=0;bool controlPending=false,controlEnable=false,controlAutostart=false;unsigned controlIndex=0;uint64_t controlDeadline=0;
 text::Id lastControlText=text::None;
@@ -110,32 +109,29 @@ std::string rowLabel(const npm::uicatalog::Row& row){
         name+=" - "+row.version;
     return name;
 }
-void renderPage(){
-    for(unsigned i=0;i<PageRows;++i){
-        unsigned at=page*PageRows+i;bool visible=at<catalog.rows.size();
+void renderList(){
+    for(unsigned i=0;i<npm::uicatalog::MaxRows;++i){
+        unsigned at=i;bool visible=at<catalog.rows.size();
         if(visible){const npm::uicatalog::Row& row=catalog.rows[at];std::string name=rowLabel(row);
-            app->updateModel(20+i,name.c_str());app->updateModel(30+i,bmw::ImageID(npm::uicatalog::icon(row)));}
-        property(60+i,3,visible);property(60+i,1,visible);
+            app->updateModel(200+i,name.c_str());app->updateModel(240+i,bmw::ImageID(npm::uicatalog::icon(row)));}
+        property(280+i,3,visible);property(280+i,1,visible);
     }
-    bool previous=page>0,next=(page+1)*PageRows<catalog.rows.size();
-    property(68,3,previous);property(68,1,previous);property(69,3,next);property(69,1,next);
     if(catalog.rows.empty()){
         listMessage(catalog.omitted?text::ListUnavailable:text::NoPlugins);
         return;
     }
-    size_t first=page*PageRows+1,last=std::min(first+PageRows-1,catalog.rows.size());
-    std::ostringstream count;count<<first<<"-"<<last<<" / "<<catalog.rows.size();
-    if(catalog.omitted)count<<" (+"<<catalog.omitted<<")";
-    listMessage(catalog.omitted?text::PluginsOmitted:text::None,count.str());
+    std::ostringstream omitted;
+    if(catalog.omitted)omitted<<"+"<<catalog.omitted;
+    listMessage(catalog.omitted?text::PluginsOmitted:text::None,omitted.str());
 }
 void render(const npm::uicatalog::Catalog& value){
     npm::need(value.rows.size()<=npm::uicatalog::MaxRows,"PM028","Too many UI rows");
     for(size_t i=0;i<value.rows.size();++i)npm::need(npm::uicatalog::visible(value.rows[i]),"PM028","Protected plugin cannot have a settings page");
-    catalog=value;page=0;catalogReady=true;renderPage();
+    catalog=value;catalogReady=true;renderList();
 }
 bool openRow(void* slot,const bmw::Parcel&) try {
     if(!app || !catalogReady || failed || !slot)return false;
-    unsigned index=page*PageRows+*static_cast<unsigned*>(slot);if(index>=catalog.rows.size())return false;
+    unsigned index=*static_cast<unsigned*>(slot);if(index>=catalog.rows.size())return false;
     selected=index;const npm::uicatalog::Row& row=catalog.rows[index];app->updateModel(40,npm::uicatalog::name(row));
     const bool known=row.version!="unknown",lastRun=lastRunVersion(row);
     app->updateModel(47,bmw::TextID(lastRun?text::LastRun:known?text::Version:text::VersionUnknown));
@@ -143,14 +139,12 @@ bool openRow(void* slot,const bmw::Parcel&) try {
     property(70,3,known);
     app->updateModel(42,bmw::TextID(row.kind==4?text::Adopted:row.kind==3?text::Managed:text::Unmanaged));
     property(79,3,row.source==2);
-    app->updateModel(43,row.enabled==1);app->updateModel(44,row.autostart==1);
+    app->updateModel(5,bmw::TextID(row.enabled==1?text::StopNow:text::LoadNow));app->updateModel(44,row.autostart==1);
     settingsAvailability();
     if(selected==controlIndex && lastControlText!=text::None)detailMessage(lastControlText,lastControlCode);
     else detailMessage(row.kind==0?text::AdoptHint:row.enabled==2||row.autostart==2?text::SettingsUnknown:text::None);
     app->triggerEvent(50);return true;
 }catch(...){callbackFailed();return false;}
-bool previousPage(void*,const bmw::Parcel&) try {if(!app || !catalogReady || !page)return false;--page;renderPage();return true;}catch(...){callbackFailed();return false;}
-bool nextPage(void*,const bmw::Parcel&) try {if(!app || !catalogReady || (page+1)*PageRows>=catalog.rows.size())return false;++page;renderPage();return true;}catch(...){callbackFailed();return false;}
 bool refresh() {
     if(child>0 || readerPending || failed || readerAttempted)return false;
     readerAttempted=true;
@@ -236,7 +230,7 @@ void poll(void*) try {
                     controlMessage(text::AutostartSaved);
                 }else{
                     row.enabled=controlEnable?1:0;
-                    if(selected==controlIndex)app->updateModel(43,controlEnable);
+                    if(selected==controlIndex)app->updateModel(5,bmw::TextID(controlEnable?text::StopNow:text::LoadNow));
                     controlMessage(controlEnable?text::LoadAccepted:text::UnloadAccepted);
                 }
             }else controlMessage(controlAutostart?autostartError(detail):text::RequestFailed,errorCode(detail));
@@ -249,15 +243,13 @@ void poll(void*) try {
 } catch (...) { callbackFailed(); }
 bool adopt(void*,const bmw::Parcel& parcel) try {
     if(!app || !catalogReady || failed || controlPending || controlChild>0 || selected>=catalog.rows.size() || catalog.rows[selected].kind!=0)return false;
-    unsigned local=selected-page*PageRows;if(local>=PageRows)return false;
     try{npm::uicatalog::adoptExisting(settings,catalog.rows[selected]);}
     catch(const std::exception& e){controlIndex=selected;controlMessage(text::AdoptFailed,errorCode(e.what()));return false;}
     if(controlIndex==selected)lastControlText=text::None;
-    return openRow(&rowSlots[local],parcel);
+    return openRow(&rowSlots[selected],parcel);
 }catch(...){callbackFailed();return false;}
 bool applyToggle(bool enabledControl,const bmw::Parcel&) try {
     if(!app || !catalogReady || failed || controlPending || controlChild>0 || selected>=catalog.rows.size())return false;
-    unsigned local=selected-page*PageRows;if(local>=PageRows)return false;
     npm::uicatalog::Row& row=catalog.rows[selected];
     try{
         npm::Layout layout(settings.prefix());
@@ -296,9 +288,7 @@ bool init(bmw::PluginApp* self) try {
     bmw::ActionDelegate enableAction;enableAction.object=self;enableAction.stub=&toggleEnabled;self->addHandler(130,enableAction);
     bmw::ActionDelegate autostartAction;autostartAction.object=self;autostartAction.stub=&toggleAutostart;self->addHandler(131,autostartAction);
     bmw::ActionDelegate adoptAction;adoptAction.object=self;adoptAction.stub=&adopt;self->addHandler(132,adoptAction);
-    for(unsigned i=0;i<PageRows;++i){rowSlots[i]=i;bmw::ActionDelegate row;row.object=&rowSlots[i];row.stub=&openRow;self->addHandler(100+i,row);}
-    bmw::ActionDelegate prev;prev.object=self;prev.stub=&previousPage;self->addHandler(120,prev);
-    bmw::ActionDelegate next;next.object=self;next.stub=&nextPage;self->addHandler(121,next);
+    for(unsigned i=0;i<npm::uicatalog::MaxRows;++i){rowSlots[i]=i;bmw::ActionDelegate row;row.object=&rowSlots[i];row.stub=&openRow;self->addHandler(320+i,row);}
     bmw::ActionDelegate focus;focus.object=self;focus.stub=&focused;self->addHandler(10,1,focus);
     memcpy(runnerVtable, base, sizeof(runnerVtable)); runnerVtable[2] = (void*)&noop;
     runnerVtable[3] = (void*)&noop; runnerVtable[4] = (void*)&poll; runner.vptr = runnerVtable + 2;

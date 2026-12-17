@@ -23,11 +23,12 @@ class Session {
 public:
     Session(const std::string& identity,Inbox& store,Runtime& operations):session(identity),inbox(store),runtime(operations),previousRequest(0){npm::need(operationId(identity),"BT001","Invalid session identity");}
     Frame dispatch(const Frame& frame){
-        npm::need(frame.flags==0 && frame.id>previousRequest && frame.type>=Status && frame.type<=AgentManage,"BT001","Unexpected or replayed request");previousRequest=frame.id;
-        Writer out;out.number(0);out.text("OK");
+        npm::need(frame.flags==0 && frame.id>previousRequest && frame.type>=Status && frame.type<=Ping,"BT001","Unexpected or replayed request");previousRequest=frame.id;
+        Writer out;out.number(0);out.text(frame.type==Status?"OK PING":"OK");
         try{
             Reader in(frame.data);
             switch(frame.type){
+            case Ping:in.end();break;
             case Status:{
                 in.end();RuntimeStatus value=runtime.status();npm::need(npm::hex(value.firmware) && (value.storeDigest.empty() || npm::hex(value.storeDigest)) && value.mapping<=2,"BT001","Invalid runtime status");
                 out.text(session);out.text(value.firmware);out.number(value.seconds);out.text(value.storeDigest);out.number(value.hmiPid);out.number(value.mapping);out.number(value.mutations?1:0);break;
@@ -45,7 +46,19 @@ public:
                 inbox.commitIntent(o);
                 // A throw or process death after this point leaves an unknown
                 // commit. Neither a reconnect nor duplicate packet replays it.
-                std::string result=runtime.commit(o,inbox.archive(o));inbox.result(o,result);out.text(result);break;
+                std::string result;
+                try{result=runtime.commit(o,inbox.archive(o));}
+                catch(const std::exception& e){
+                    // The installer may have already published files. Preserve its diagnostic
+                    // for a later query without authorizing another commit.
+                    std::string detail(e.what());
+                    if(detail.size()>1024)detail.resize(1024);
+                    for(size_t i=0;i<detail.size();++i)
+                        if((unsigned char)detail[i]<32 || (unsigned char)detail[i]>126)detail[i]=' ';
+                    inbox.result(o,"unknown\nInstaller error: "+detail+"\n");
+                    throw;
+                }
+                inbox.result(o,result);out.text(result);break;
             }
             case Operation:{OfferData o=offer(in);in.end();out.text(inbox.state(o));break;}
             case Stop:in.end();runtime.stop();break;

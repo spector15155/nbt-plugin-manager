@@ -29,6 +29,9 @@ uint64_t inactive(unsigned,uint64_t start,uint64_t,uint64_t){
     npm::need(mode!="mapped" && mode!="unresolved" && mode!="review-mapped","PM029","Synthetic mapped/incomplete observation");
     return mode=="changed" && start?start+1:1000000000ULL;
 }
+uint64_t livePrecheck(unsigned,uint64_t start,uint64_t,uint64_t){
+    return start?start:1000000000ULL;
+}
 int main(int argc,char**argv){
     if(argc!=3)return 2;
     mode=argv[2];
@@ -37,7 +40,12 @@ int main(int argc,char**argv){
     qnxRamLinks=mode=="ram-qnx-links";
     try{
         if(mode=="review-only" || mode=="review-mapped"){uint64_t start=0;bool old=false;std::cout<<npm::reviewStore(npm::Layout(argv[1]),123,inactive,start,old)<<" "<<start<<" "<<old<<"\n";return 0;}
-        npm::StoreInstall install(npm::Layout(argv[1]),std::string(32,'a'),123,inactive);
+        if(mode=="recover-preparation"){
+            npm::StoreInstall recovered(npm::Layout(argv[1]),std::string(32,'b'),123,inactive,0,true);
+            return 0;
+        }
+        npm::StoreInstall install(npm::Layout(argv[1]),std::string(32,'a'),123,inactive,
+                mode=="mapped" && getenv("NBTPM_TEST_LIVE")?livePrecheck:0);
         if(install.isCurrent()){std::cout<<"CURRENT\n";return 0;}
         if(mode=="preflight-only"){std::cout<<"CHECKED\n";return 0;}
         if(mode=="fail-prepare-mount"){setenv("NBTPM_FAIL","writable-readonly",1);setenv("NBTPM_FAIL_PATH","/fs/sda0",1);}
@@ -258,6 +266,23 @@ class StoreInstallTests(unittest.TestCase):
     self.assertTrue((archive/'aborted-before-unload').is_file())
     self.assertEqual((history/'previous-hmi-attempt').read_bytes(),old_trial)
     self.assertTrue((history/'load-intent').is_file())
+ def test_explicit_recovery_retains_partial_preparation_and_preserves_old_store(self):
+    root=self.fixture();settings,history=self.failed_preparation(root,True)
+    staging=root/('fs/sda0/opt/nbtpm-store-'+'b'*32)
+    staged=staging/'new-plugin/libNpmManager.so';staged.write_bytes(b'partial')
+    trial=(settings/'boot-trial').read_bytes()
+    result=subprocess.run([str(self.binary),str(root),'recover-preparation'],capture_output=True,text=True,timeout=10)
+    self.assertEqual(result.returncode,0,result.stderr)
+    self.assertEqual(staged.read_bytes(),b'partial')
+    self.assertEqual((settings/'boot-trial').read_bytes(),trial)
+    self.assertFalse((settings/'volume-uncertain').exists())
+    self.assertTrue((settings/('store-aborted-'+'b'*32)/'attempt').is_file())
+ def test_explicit_recovery_refuses_advanced_preparation(self):
+    root=self.fixture();settings,history=self.failed_preparation(root,True)
+    (history/'publishing').write_text('test')
+    result=subprocess.run([str(self.binary),str(root),'recover-preparation'],capture_output=True,text=True,timeout=10)
+    self.assertNotEqual(result.returncode,0)
+    self.assertTrue((settings/'volume-uncertain').is_file())
  def test_complete_preparation_is_verified_preserved_and_not_reused(self):
     r=self.fixture();settings,history=self.failed_preparation(r,True)
     staging=r/('fs/sda0/opt/nbtpm-store-'+'b'*32)
@@ -346,6 +371,17 @@ class StoreInstallTests(unittest.TestCase):
     self.assertFalse((r/'var/opt/nbtpm/store-install-attempt').exists())
  def test_same_version_is_no_op_and_does_not_rearm(self):
     r=self.fixture();self.run_install(r);settings=r/'var/opt/nbtpm';arm=(settings/'hmi-arm').read_bytes();self.assertIn('CURRENT',self.run_install(r).stdout);self.assertEqual((settings/'hmi-arm').read_bytes(),arm)
+ def test_live_update_stages_but_preserves_original_files_if_unmap_fails(self):
+    root=self.fixture()
+    library=root/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/libNpmManager.so'
+    original=library.read_bytes()
+    tx=root/'fs/sda0/opt'/('nbtpm-store-'+'a'*32)
+    result=subprocess.run([str(self.binary),str(root),'mapped'],
+                          env={**os.environ,'NBTPM_TEST_LIVE':'1'},capture_output=True,text=True,timeout=10)
+    self.assertNotEqual(result.returncode,0)
+    self.assertIn('Synthetic mapped/incomplete observation',result.stderr)
+    self.assertTrue((tx/'new-plugin/libNpmManager.so').is_file())
+    self.assertEqual(library.read_bytes(),original)
  def test_mapped_unresolved_and_changed_process_cannot_publish(self):
     for mode in ['mapped','unresolved','changed']:
         r=self.fixture();self.run_install(r,mode,False);self.assertEqual((r/'fs/sda0/opt/nbtpm/nbtpm').read_bytes(),self.old['nbtpm'])

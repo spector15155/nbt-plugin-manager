@@ -117,6 +117,12 @@ static void longInitialWindowAndRearm() {
 }
 
 int main() {
+    assert(serviceRequestMessage(0x200, 0x80000009));
+    assert(serviceRequestMessage(0x200, 0x8000000a));
+    assert(serviceRequestMessage(0x200, 0x8000000b));
+    assert(serviceRequestMessage(0x204, 0x80000009));
+    assert(!serviceRequestMessage(0x202, 0x80000009));
+    assert(!serviceRequestMessage(0x200, 0x80000028));
     assert(sppNodeMissing(ENOENT));
     assert(sppNodeMissing(ENODEV));
     assert(!sppNodeMissing(EACCES));

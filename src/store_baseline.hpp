@@ -16,6 +16,7 @@ const char* const release019StoreHashes[]={"a5189f4a460a1128a7cf163f0e82990a98ba
 const char* const release0110StoreHashes[]={"32ff93f43df0a1dbe8cf5ec10721c4a31f346f953feaa3a5a5553d4aed23ffa0","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094","2a1bc0174b83647e3b13ba7373d180a76e9aef7f566a46e455f343127ba950d2","ab00f10a71d3499160990f22a0afaf1842bc8f7e4db39c222f72bb50b69c4d0f","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945","31c278b2fc9725cbacaa27d2ae14b605f86db1d05c5a81556d526d5ea71d9cbc","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd","50ddb8224c964aacee770907e50e99ba8d4336c51ffd2c2d2b1d007c3070cfc4","00543784ed2a3dc521899723e0e6edbd70b9223086a21d48440870ca3d9d85cb"};
 // Exact Manager 0.1.11 shipped in NBT Store 0.17.9.
 const char* const release0111StoreHashes[]={"b7f41651aa111ced18e5ed20055397af3b4c09cb3cd5e847edc82c969ce050ff","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094","2a1bc0174b83647e3b13ba7373d180a76e9aef7f566a46e455f343127ba950d2","ab00f10a71d3499160990f22a0afaf1842bc8f7e4db39c222f72bb50b69c4d0f","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945","31c278b2fc9725cbacaa27d2ae14b605f86db1d05c5a81556d526d5ea71d9cbc","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd","50ddb8224c964aacee770907e50e99ba8d4336c51ffd2c2d2b1d007c3070cfc4","2450fcb597afa3050a61b4ffbb7e0c653428005c3e48014d360da5f7e2baa66e"};
+const char* const release0112StoreHashes[]={"b7f41651aa111ced18e5ed20055397af3b4c09cb3cd5e847edc82c969ce050ff","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094","ba411792f12bd4175d9d3a584b9aa72d970bc485b4f906113224d8620976f860","0354dd384828d93415e61aad1c602ad95224078f9f71bef527b5e1d86586f7ae","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945","31c278b2fc9725cbacaa27d2ae14b605f86db1d05c5a81556d526d5ea71d9cbc","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd","50ddb8224c964aacee770907e50e99ba8d4336c51ffd2c2d2b1d007c3070cfc4","fbbc098126b4e8b67dcdc4cd7d9d5acfbb23f3ad8d452b78102ebd9d8a8e9690"};
 inline const char* const* storeHashesForKit(const std::string& kit){
     if(kit==storeKitDigest)return storeHashes;
     if(kit==previousStoreHashes[8])return previousStoreHashes;
@@ -24,6 +25,7 @@ inline const char* const* storeHashesForKit(const std::string& kit){
     if(kit==release019StoreHashes[8])return release019StoreHashes;
     if(kit==release0110StoreHashes[8])return release0110StoreHashes;
     if(kit==release0111StoreHashes[8])return release0111StoreHashes;
+    if(kit==release0112StoreHashes[8])return release0112StoreHashes;
     need(false,"PM030","Unknown store kit");return 0;
 }
 inline std::string fixedStorePath(const Layout& l,unsigned i){
@@ -31,7 +33,7 @@ inline std::string fixedStorePath(const Layout& l,unsigned i){
     return i<5?l.plugins+"/NpmManager/"+storeNames[i]:l.state+"/"+storeNames[i];
 }
 inline std::string verifiedStoreKit(const Layout& l){
-    bool old=true,recent=true,release018=true,release019=true,release0110=true,release0111=true,current=true;
+    bool old=true,recent=true,release018=true,release019=true,release0110=true,release0111=true,release0112=true,current=true;
     for(unsigned i=0;i<9;++i){
         std::string p=fixedStorePath(l,i);path(p);struct stat s=regular(p,2*1024*1024);
         need(s.st_uid==geteuid() && s.st_nlink==1 && !(s.st_mode&07022),"PM030","Unsafe store file");
@@ -40,11 +42,13 @@ inline std::string verifiedStoreKit(const Layout& l){
         release018=release018 && digest==release018StoreHashes[i];release019=release019 && digest==release019StoreHashes[i];
         release0110=release0110 && digest==release0110StoreHashes[i];
         release0111=release0111 && digest==release0111StoreHashes[i];
+        release0112=release0112 && digest==release0112StoreHashes[i];
         current=current && digest==storeHashes[i];
     }
-    need(old || recent || release018 || release019 || release0110 || release0111 || current,"PM030","Store does not match a pinned old/new kit");
+    need(old || recent || release018 || release019 || release0110 || release0111 || release0112 || current,"PM030","Store does not match a pinned old/new kit");
     if(current)return storeKitDigest;
     if(release0111)return release0111StoreHashes[8];
+    if(release0112)return release0112StoreHashes[8];
     if(release0110)return release0110StoreHashes[8];
     if(release019)return release019StoreHashes[8];
     if(release018)return release018StoreHashes[8];
