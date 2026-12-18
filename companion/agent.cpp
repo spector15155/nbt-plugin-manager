@@ -244,7 +244,10 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
             }
         }else if(connections<=8)fprintf(stderr,"companion TLS refused: %.300s\n",stream.LastError().c_str());
         }catch(...){stream.Close();close(fd);throw;}
-        stream.Close();npm::need(close(fd)==0,"BT010","Bluetooth stream close unconfirmed");
+        stream.Close();
+        // The Bluetooth driver can invalidate the node when the phone hangs up.
+        // Close once, then let releaseCarLink reset this connection.
+        if(close(fd)<0)fprintf(stderr,"Bluetooth channel close failed (errno=%d); releasing link\n",errno);
         if((!authenticated && !persistent) || stopped || npmcompanion::nowMs()>=expires)break;
       }
       gap.releaseCarLink();
