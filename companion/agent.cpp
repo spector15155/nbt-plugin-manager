@@ -63,7 +63,7 @@ bool storeAutostartObserved(const npm::Layout& layout){
     expected<<"NBTPM-STORE-AUTOSTART-ATTEMPT-1\n"<<npm::shaBytes(grant)<<"\n"<<token<<"\n"<<id.pid<<"\n"<<id.started<<"\n";
     return id.pid==hmi[0] && id.started && attempt==expected.str();
 }
-std::string agentInformation(const npm::Layout& layout,const npmcompanion::AgentConfig& c){
+std::string agentInformation(const npm::Layout& layout,const npmcompanion::AgentConfig& c,bool serving=false){
     std::string storeKit, storeAuto="unknown";
     try{
         storeKit=npm::verifiedStoreKit(layout);
@@ -81,8 +81,24 @@ std::string agentInformation(const npm::Layout& layout,const npmcompanion::Agent
     bool bootReady=false;
     try{bootReady=ramRead(bootFile,128)==c.digest+"\n";}catch(const std::exception&){}
     std::ostringstream out;
-    out<<"NBTPM-HU-OVERVIEW-1\n"<<storeKit<<"\n"<<storeAuto<<"\n"<<npmcompanion::kInstalledAgentVersion<<"\n"
-       <<(npmcompanion::agentAutostart(layout,c)?"on":"off")<<"\n"<<(bootReady?"observed":"unconfirmed")<<"\nEND-NBTPM-HU-OVERVIEW\n";
+    std::string manager="unknown",ssh="unknown";
+    int pid=-1;
+    // Opening and closing our own lock file would release POSIX process locks.
+    try{pid=serving?int(getpid()):int(npmcompanion::agentLockPid(layout));}catch(const std::exception&){}
+    try{ssh=npmcompanion::processes("sshd").empty()?"off":"on";}catch(const std::exception&){}
+    try{
+        const std::vector<unsigned> hmi=npmcompanion::processes("HmiMain3D");
+        if(hmi.size()==1 && !storeKit.empty()){
+            struct stat lib=npm::regular(npm::fixedStorePath(layout,0),2*1024*1024);
+            npm::QnxProcess process(hmi[0]);
+            npm::modules::Observation observed=npm::modules::inspect(process,hmi[0],lib.st_dev,lib.st_ino);
+            std::string state=npm::modules::presence(observed);
+            if(state=="present")manager="running";
+            if(state=="not_observed")manager="inactive";
+        }
+    }catch(const std::exception&){}
+    out<<"NBTPM-HU-OVERVIEW-2\n"<<storeKit<<"\n"<<storeAuto<<"\n"<<npmcompanion::kInstalledAgentVersion<<"\n"
+       <<(npmcompanion::agentAutostart(layout,c)?"on":"off")<<"\n"<<(bootReady?"observed":"unconfirmed")<<"\n"<<pid<<"\n"<<manager<<"\n"<<ssh<<"\nEND-NBTPM-HU-OVERVIEW\n";
     return out.str();
 }
 std::string startupInformation(const npm::Layout& layout,const npmcompanion::AgentConfig& c){
@@ -145,7 +161,7 @@ public:
         if(action=="remove"){npmcompanion::removeAgent(layout);stopped=1;state.message="Bluetooth agent and its phone enrollment removed. The store remains installed.";return state;}
         if(action=="enable" || action=="disable")npmcompanion::setAgentAutostart(layout,action=="enable");
         npmcompanion::AgentConfig c=npmcompanion::installedAgent(layout);state.installed=true;state.autostart=npmcompanion::agentAutostart(layout,c);
-        if(action=="details"){state.message=agentInformation(layout,c);return state;}
+        if(action=="details"){state.message=agentInformation(layout,c,true);return state;}
         if(action=="startup"){state.message=startupInformation(layout,c);return state;}
         state.message=state.autostart?"Agent autostart enabled with the store. Store autostart must stay enabled.":"Agent autostart disabled. The current agent keeps running until stopped or the HU shuts down.";return state;
     }
@@ -301,7 +317,7 @@ int updateInstalled(const npm::Layout& l,const std::string& binary,const npmcomp
     }
     npmcompanion::AgentConfig old=npmcompanion::installedAgent(l);
     npm::need(old.pin==request.pin && old.firmware==request.firmware,"BT011","Installed agent belongs to a different phone or firmware");
-    if(old.digest==request.digest){npmcompanion::clearAgentStop(l);return launchInstalled(old,0);}
+    const bool reinstall=old.digest==request.digest;
     npmcompanion::AgentConfig next=swap.prepare(binary,request);
     try{
         stopInstalledAgent(l);
@@ -323,11 +339,19 @@ int updateInstalled(const npm::Layout& l,const std::string& binary,const npmcomp
             usleep(150000);
         }
         npm::need(ready,"BT011","New agent did not register its Bluetooth service");
-        std::string retired=swap.home+"-retired-"+request.session;
-        npm::need(!npm::exists(retired) && npm::fileRename(swap.backup,retired)==0,"BT011","Cannot close the update transaction");
+        std::string retired=swap.home+"-previous";
+        if(reinstall){
+            // Preserve the last distinct build when replacing identical files.
+            retired=swap.home+"-retired-"+request.session;
+            npm::need(!npm::exists(retired),"BT011","Previous reinstall needs review");
+        }else if(npm::exists(retired)){
+            npm::need(npmcompanion::sameEnrollment(old,npmcompanion::agentAt(retired)),"BT011","Previous backup belongs to another enrollment");
+            npmcompanion::removeAgentAt(retired);
+        }
+        npm::need(npm::fileRename(swap.backup,retired)==0,"BT011","Cannot retain previous agent");
         sync();
-        try{npmcompanion::removeAgentAt(retired);}catch(const std::exception& error){
-            fprintf(stderr,"Previous agent backup retained: %.240s\n",error.what());
+        if(reinstall)try{npmcompanion::removeAgentAt(retired);}catch(const std::exception& e){
+            fprintf(stderr,"Identical agent backup retained: %.240s\n",e.what());
         }
         printf("NBTPM-BT-START-1\n%s\n%d\n0\nEND-NBTPM-BT-START\n",next.session.c_str(),int(child));
         return 0;
@@ -364,6 +388,14 @@ int main(int argc,char** argv){
             }
             if(!strcmp(argv[1],"boot")){
                 npm::need(argc==2,"BT011","Unexpected boot parameters");return npmcompanion::claimAgentBoot(l,c)?launchInstalled(c,15):0;
+            }
+            if(!strcmp(argv[1],"start-installed") && argc==3){
+                npm::need(c.session==argv[2],"BT011","Agent enrollment changed");
+                npm::OperationLock operation(l.settingsRoot);
+                npm::need(npmcompanion::sameEnrollment(c,npmcompanion::installedAgent(l)),"BT011","Agent enrollment changed");
+                stopInstalledAgent(l);
+                npmcompanion::clearAgentStop(l);
+                return launchInstalled(c,0);
             }
             if(!strcmp(argv[1],"start-installed")){npm::need(argc==2,"BT011","Unexpected start parameters");npmcompanion::clearAgentStop(l);return launchInstalled(c,0);}
             npm::need(argc==3 && (!strcmp(argv[2],"0") || !strcmp(argv[2],"15")),"BT011","Invalid startup delay");

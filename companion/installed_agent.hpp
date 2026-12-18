@@ -6,7 +6,7 @@
 namespace npmcompanion {
 inline std::string agentHome(const npm::Layout& l){return l.root+"/fs/sda1/opt/nbtpm-bt";}
 struct AgentConfig {std::string session,pin,firmware,digest;};
-static const char kInstalledAgentVersion[]="0.2.15-dev";
+static const char kInstalledAgentVersion[]="0.2.16-dev";
 inline bool agentLogStat(const struct stat& s){
     bool type=S_ISREG(s.st_mode);
 #ifdef S_TYPEISSHM
@@ -135,6 +135,13 @@ inline void removeAgentAt(const std::string& home){
     for(unsigned i=0;i<6;++i){std::string file=home+"/"+names[i];if(npm::exists(file))npm::need(unlink(file.c_str())==0,"BT011","Agent removal incomplete: "+file);}
     npm::need(rmdir(home.c_str())==0,"BT011","Cannot remove agent directory");
 }
-inline void removeAgent(const npm::Layout& l){removeAgentAt(agentHome(l));}
+inline void removeAgent(const npm::Layout& l){
+    const std::string home=agentHome(l),previous=home+"-previous";
+    if(npm::exists(previous)){
+        npm::need(sameEnrollment(agentAt(home),agentAt(previous)),"BT011","Previous backup belongs to another enrollment");
+        removeAgentAt(previous);
+    }
+    removeAgentAt(home);
+}
 }
 #endif
