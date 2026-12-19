@@ -10,6 +10,7 @@
 #include "tls_stream.h"
 #include "lease_lock.hpp"
 #include "installed_agent.hpp"
+#include "agent_release.hpp"
 #include "stock_ssh.hpp"
 #include "../src/qnx_process.hpp"
 #include "../src/store_baseline.hpp"
@@ -22,6 +23,18 @@ namespace {
 volatile sig_atomic_t stopped=0;
 void stopSignal(int){stopped=1;}
 std::string prefix;
+std::string pendingBinary;
+npmcompanion::AgentConfig pendingConfig;
+std::string verifiedAgent(const npmcompanion::OfferData& offer,const std::string& archive){
+    using namespace npmcompanion;
+    npm::need(releaseNumber(offer.version)>releaseNumber(kInstalledAgentVersion),"BT013","Agent version must be newer");
+    std::string data=agentPrivate(archive,8*1024*1024+256);
+    npm::need(data.size()==offer.size && data.size()>256,"BT013","Bad agent package length");
+    std::string signature=data.substr(data.size()-256);
+    data.resize(data.size()-256);
+    npm::need(authenticRelease(offer.version,npm::shaBytes(data),signature),"BT013","Agent signature rejected");
+    return data;
+}
 void trimInstalledLog(){struct stat s;if(fstat(1,&s)==0 && npmcompanion::agentLogStat(s) && s.st_size>65536)ftruncate(1,0);}
 void ramText(const std::string& path,const std::string& data,bool replace=false){
     npm::need(data.size()<=32768,"BT010","RAM metadata limit");struct stat before;memset(&before,0,sizeof(before));
@@ -142,6 +155,11 @@ public:
     }
     npm::uicatalog::Catalog inventory(){return npm::uicatalog::collect(layout);}
     void validateArchive(const npmcompanion::OfferData& offer,const std::string& archive){
+        if(offer.kind=="agent"){
+            npm::need(persistent,"BT013","Installed agent required");
+            verifiedAgent(offer,archive);
+            return;
+        }
         if(offer.kind=="store"){npmcompanion::validateStoreArchive(archive);return;}
         if(offer.kind=="nbtpkg"){npmcompanion::validateNbtpkgArchive(archive);return;}
         throw npm::Error("BT007","Catalog package adapter is not enabled yet");
@@ -149,6 +167,18 @@ public:
     std::string commit(const npmcompanion::OfferData& offer,const std::string& archive){
         npm::need(!stopped && npmcompanion::nowMs()<expires,"BT010","Temporary lease expired");
         npm::need(npm::deviceFingerprint(layout)==fp,"BT010","HU firmware changed");
+        if(offer.kind=="agent"){
+            npm::need(persistent && pendingBinary.empty(),"BT013","Agent update unavailable");
+            std::string bytes=verifiedAgent(offer,archive);
+            pendingConfig=npmcompanion::installedAgent(layout);
+            pendingConfig.digest=npm::shaBytes(bytes);
+            pendingConfig.session=offer.operation;
+            const std::string candidate=archive+".signed";
+            npm::writeNew(candidate,bytes);
+            pendingBinary=candidate;
+            stopped=1;
+            return "restarting\n";
+        }
         if(offer.kind=="store") return npmcompanion::commitStore(offer,archive);
         if(offer.kind=="nbtpkg") return npmcompanion::commitNbtpkg(offer,archive);
         throw npm::Error("BT007","Unsupported installation adapter");
@@ -399,10 +429,26 @@ int main(int argc,char** argv){
             }
             if(!strcmp(argv[1],"start-installed")){npm::need(argc==2,"BT011","Unexpected start parameters");npmcompanion::clearAgentStop(l);return launchInstalled(c,0);}
             npm::need(argc==3 && (!strcmp(argv[2],"0") || !strcmp(argv[2],"15")),"BT011","Invalid startup delay");
+            int result=0;
+            {
             npmcompanion::LeaseLock lease(l.settingsRoot);
             signal(SIGTERM,stopSignal);signal(SIGINT,stopSignal);signal(SIGPIPE,SIG_IGN);setvbuf(stdout,0,_IONBF,0);
             if(!strcmp(argv[2],"15"))for(unsigned i=0;i<150 && !stopped;++i)usleep(100000);
-            return stopped?0:serve(c.session,c.pin,0,true,!strcmp(argv[2],"15"));
+            result=stopped?0:serve(c.session,c.pin,0,true,!strcmp(argv[2],"15"));
+            }
+            if(pendingBinary.empty())return result;
+            try{
+                npm::need(npmcompanion::installedAgent(l).digest==c.digest,"BT013","Agent changed during update");
+                result=updateInstalled(l,pendingBinary,pendingConfig);
+                unlink(pendingBinary.c_str());
+                return result;
+            }catch(const std::exception& failure){
+                unlink(pendingBinary.c_str());
+                fprintf(stderr,"Bluetooth update: %.400s\n",failure.what());
+                if(!npmcompanion::agentLockPid(l) && npmcompanion::installedAgent(l).digest==c.digest)
+                    return launchInstalled(c,0);
+                throw;
+            }
         }catch(const std::exception& error){fprintf(stderr,"Installed agent: %.400s\n",error.what());try{if(!prefix.empty() && !npmcompanion::agentLockPid(npm::Layout()))publish(npmcompanion::installedAgent(npm::Layout(),false).session,0,"failed",error.what(),npm::exists(prefix+"-status"));}catch(...){}return 1;}
     }
     if(argc!=5 || (strcmp(argv[1],"serve") && strcmp(argv[1],"start") && strcmp(argv[1],"install")))return 2;

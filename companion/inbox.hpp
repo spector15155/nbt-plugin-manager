@@ -9,8 +9,12 @@ struct OfferData {
     OfferData():size(0){}
     std::string encode()const{
         npm::need(operationId(operation) && npm::hex(digest) && size>0 && size<=MaxArchive &&
-            (kind=="store" || kind=="plugin" || kind=="nbtpkg") && npm::token(app) && app.size()<=64 && npm::token(version) && version.size()<=40,"BT002","Invalid transfer offer");
+            (kind=="agent" || kind=="store" || kind=="plugin" || kind=="nbtpkg") && npm::token(app) && app.size()<=64 && npm::token(version) && version.size()<=40,"BT002","Invalid transfer offer");
         npm::need(kind!="store" || app=="NpmManager","BT002","Store offer identity differs");
+        if(kind=="agent"){
+            npm::need(app=="NbtCompanion" && size>256 && size<=8*1024*1024+256,
+                      "BT002","Invalid signed agent package");
+        }
         if(kind=="plugin"){
             npm::need(app.substr(0,10)!="NpmManager","BT002","Store cannot be offered as a plugin");
             if(app!="aa-tile")npm::validId(app);

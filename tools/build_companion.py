@@ -5,7 +5,26 @@ import argparse,hashlib,os,subprocess,struct
 ROOT=Path(__file__).resolve().parents[1]
 ANDROID=ROOT.parent/'nbt-workbench-android'
 BUILD=ROOT/'build/companion';BUILD.mkdir(parents=True,exist_ok=True)
+VERSION="0.2.18-dev"
+
+def signing_key():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    path=Path(os.environ.get("NBT_AGENT_SIGNING_KEY",Path.home()/".nbt-store"/"agent-signing.pem")).resolve()
+    if path.is_relative_to(ROOT.parent):
+        raise ValueError("Keep the agent signing key outside the workspace")
+    key=serialization.load_pem_private_key(path.read_bytes(),password=None)
+    if not isinstance(key,rsa.RSAPrivateKey) or key.key_size!=2048:
+        raise ValueError("Expected RSA-2048 agent signing key")
+    public=key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.PKCS1)
+    (BUILD/"agent_release_key.hpp").write_text("static const unsigned char releaseKey[]={"+
+        ",".join(map(str,public))+"};\n",encoding="ascii")
+    return key
+
 def main():
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+    key=signing_key()
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--android-root',type=Path,default=ANDROID);args=parser.parse_args()
     installer=(ROOT/'build/lab/nbtpm-store-install').read_bytes()
     assert 52<=len(installer)<=1024*1024 and b'NBTPM-STORE-INSTALL-1' in installer
@@ -27,8 +46,12 @@ def main():
     if not (args.android_root/'app/src/main').is_dir():
         print('Built temporary agent:',output,'(pass --android-root to export APK assets)');return
     assets=args.android_root/'app/src/main/assets/companion';assets.mkdir(parents=True,exist_ok=True)
+    message=("NBT-AGENT-1\n"+VERSION+"\n"+hashlib.sha256(raw).hexdigest()+"\n").encode("ascii")
+    signature=key.sign(message,padding.PKCS1v15(),hashes.SHA256())
+    key.public_key().verify(signature,message,padding.PKCS1v15(),hashes.SHA256())
+    (assets/'agent.sig').write_bytes(signature)
     (assets/'agent.bin').write_bytes(raw)
-    (assets/'metadata.properties').write_text('NBTPM-COMPANION-ASSET-1\nversion=0.2.16-dev\nsha256='+hashlib.sha256(raw).hexdigest()+'\nsize='+str(len(raw))+'\ninstaller.sha256='+digest+'\nservice.uuid=f861b20a-c7b1-4cf3-8908-59b049a1b8d0\nmax.lease.seconds=1800\ninstalled.enrollment=true\n',encoding='ascii',newline='\n')
+    (assets/'metadata.properties').write_text('NBTPM-COMPANION-ASSET-1\nversion='+VERSION+'\nsha256='+hashlib.sha256(raw).hexdigest()+'\nsize='+str(len(raw))+'\ninstaller.sha256='+digest+'\nservice.uuid=f861b20a-c7b1-4cf3-8908-59b049a1b8d0\nmax.lease.seconds=1800\ninstalled.enrollment=true\n',encoding='ascii',newline='\n')
     sources=list((ROOT/'build/companion-tls').glob('**/mbedtls-3.6.7/LICENSE'))
     if not sources:raise RuntimeError('Mbed TLS license missing; no redistributable agent asset')
     (assets/'MBEDTLS-LICENSE.txt').write_bytes(sources[0].read_bytes())
