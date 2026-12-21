@@ -12,6 +12,29 @@ static const char* const kUuid = "f861b20a-c7b1-4cf3-8908-59b049a1b8d0";
 static const char* const kName = "NbtStoreDebug";
 static const char* const kAddress = "aa:bb:cc:dd:ee:ff";
 
+static void outboundRegistrationFallback() {
+    GapServiceState service;
+    assert(!service.beginDialCheck());
+    assert(service.begin(10, ""));
+    assert(service.beginDialCheck());
+    assert(service.state()==CheckingDial);
+    assert(!service.beginDialCheck());
+    service.confirmDialCheck();
+    assert(service.state()==DialReady);
+    Candidate inbound;
+    assert(!service.takeCandidate(inbound));
+
+    GapServiceState stopping;
+    assert(stopping.begin(10, ""));
+    assert(stopping.beginDialCheck());
+    stopping.stopping();
+    stopping.confirmDialCheck();
+    assert(stopping.state()==Stopping);
+    stopping.stopped();
+    stopping.confirmDialCheck();
+    assert(stopping.state()==Stopped);
+}
+
 static void successfulCorrelation() {
     GapServiceState s; assert(s.begin(10, "")); assert(s.registrationResult(true, 20));
     std::vector<NodeIdentity> none; assert(s.observeNodes(none, 21));
@@ -128,6 +151,7 @@ int main() {
     assert(!sppNodeMissing(EACCES));
     assert(!sppNodeMissing(EIO));
     assert(npm_companion::carDialSelfCheck() == 0);
+    outboundRegistrationFallback();
     successfulCorrelation(); expectedPhoneAndUuidCase(); otherTrafficStaysUp(); invalidInputsAndTimeouts(); longInitialWindowAndRearm();
     puts("gap service state tests passed");
     return 0;

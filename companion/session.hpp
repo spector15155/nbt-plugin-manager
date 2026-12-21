@@ -15,18 +15,29 @@ public:
     virtual std::string commit(const OfferData& offer,const std::string& archive)=0;
     virtual void stop()=0;
     virtual std::string startSsh(){throw npm::Error("BT007","Update the Bluetooth agent to start SSH");}
+    virtual std::string applyAction(const std::string&,const std::string&,const std::string&,unsigned,const std::string&,const std::string&){throw npm::Error("BT007","Update the Bluetooth agent");}
+    virtual void ownerBackup(bool,const std::string&){throw npm::Error("BT015","Update the Bluetooth agent first");}
     virtual AgentState manageAgent(const std::string&){throw npm::Error("BT007","Installed agent management unavailable");}
 };
 class Session {
-    std::string session;Inbox& inbox;Runtime& runtime;uint32_t previousRequest;
-    static OfferData offer(Reader& in){OfferData o;o.operation=in.text(32);o.digest=in.text(64);o.size=in.number();o.kind=in.text(8);o.app=in.text(64);o.version=in.text(40);o.encode();return o;}
+    std::string session;Inbox& inbox;Runtime& runtime;uint32_t previousRequest;bool owner;
+    OfferData offer(Reader& in) const{OfferData o;o.operation=in.text(32);o.digest=in.text(64);o.size=in.number();o.kind=in.text(8);o.app=in.text(64);o.version=in.text(40);o.encode();
+        npm::need(owner || o.kind=="store","BT014","Only the installing phone can transfer other packages");
+        return o;}
 public:
-    Session(const std::string& identity,Inbox& store,Runtime& operations):session(identity),inbox(store),runtime(operations),previousRequest(0){npm::need(operationId(identity),"BT001","Invalid session identity");}
+    Session(const std::string& identity,Inbox& store,Runtime& operations,bool installingPhone):session(identity),inbox(store),runtime(operations),previousRequest(0),owner(installingPhone){npm::need(operationId(identity),"BT001","Invalid session identity");}
     Frame dispatch(const Frame& frame){
         npm::need(frame.flags==0 && frame.id>previousRequest && frame.type>=Status && frame.type<=Ping,"BT001","Unexpected or replayed request");previousRequest=frame.id;
-        Writer out;out.number(0);out.text(frame.type==Status?"OK PING":"OK");
+        Writer out;out.number(0);out.text(frame.type==Status?(owner?"OK PING":"OK STORE PING"):"OK");
         try{
             Reader in(frame.data);
+            if(!owner){
+                switch(frame.type){
+                    case Status:case Inventory:case Ping:case Apply:case AgentManage:
+                    case Offer:case Chunk:case Verify:case Commit:case Operation:break;
+                    default:throw npm::Error("BT014","Installing phone required");
+                }
+            }
             switch(frame.type){
             case Ping:in.end();break;
             case Status:{
@@ -63,7 +74,24 @@ public:
             case Operation:{OfferData o=offer(in);in.end();out.text(inbox.state(o));break;}
             case Stop:in.end();runtime.stop();break;
             case SshStart:in.end();out.text(runtime.startSsh());break;
-            case AgentManage:{std::string action=in.text(8);in.end();npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove" || action=="details" || action=="startup","BT001","Unknown agent action");AgentState state=runtime.manageAgent(action);out.number(state.installed?1:0);out.number(state.autostart?1:0);out.text(state.message);break;}
+            case Apply:{
+                std::string op=in.text(32),kit=in.text(64),action=in.text(20);
+                unsigned source=in.number();std::string id=in.text(40),version=in.text(80);in.end();
+                npm::need(operationId(op) && npm::hex(kit) && (source==0 || source==2),"BT001","Invalid action identity");
+                out.text(runtime.applyAction(op,kit,action,source,id,version));break;
+            }
+            case AgentManage:{std::string action=in.text(8);
+                if(action=="backup" || action=="restore"){
+                    std::string value=in.text(64);in.end();
+                    bool issue=action=="backup";
+                    npm::need(issue==owner && npm::hex(value),"BT014","Invalid owner backup request");
+                    runtime.ownerBackup(issue,value);
+                    if(!issue)owner=true;
+                    out.number(1);out.number(0);out.text(issue?"Backup activated":"Owner access restored");break;
+                }
+                in.end();
+                npm::need(owner || action=="status" || action=="details","BT014","Installing phone required");
+                npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove" || action=="details" || action=="startup","BT001","Unknown agent action");AgentState state=runtime.manageAgent(action);out.number(state.installed?1:0);out.number(state.autostart?1:0);out.text(state.message);break;}
             default:throw npm::Error("BT007","Management adapter unavailable for this operation");
             }
             return response(frame,out.data);

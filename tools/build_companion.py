@@ -5,7 +5,7 @@ import argparse,hashlib,os,subprocess,struct
 ROOT=Path(__file__).resolve().parents[1]
 ANDROID=ROOT.parent/'nbt-workbench-android'
 BUILD=ROOT/'build/companion';BUILD.mkdir(parents=True,exist_ok=True)
-VERSION="0.2.18-dev"
+VERSION="0.2.24-dev"
 
 def signing_key():
     from cryptography.hazmat.primitives import serialization
@@ -37,7 +37,15 @@ def main():
     environment['PATH']=str(sdk/'usr/bin')+os.pathsep+environment['PATH']
     tls=ROOT/'build/companion-tls/target/armv7/libnbt_companion_tls.a'
     if not tls.is_file():raise RuntimeError('Build tools/build_companion_tls.py first')
-    output=BUILD/'nbtpm-companion'
+    with (BUILD/'phone_helpers.hpp').open('w',encoding='ascii',newline='\n') as h:
+        for name,path,marker in [('Unload','lab/nbtpm-store-unload',b'NBTPM-STORE-UNLOAD-1'),
+                                 ('Lifecycle','lab/nbtpm-store-lifecycle',b'NBTPM-STORE-LIFECYCLE-1')]:
+            blob=(ROOT/'build'/path).read_bytes()
+            if marker not in blob or len(blob)>1024*1024: raise ValueError('Invalid '+name)
+            h.write('static const unsigned char phone'+name+'[]={\n')
+            for i in range(0,len(blob),32): h.write(','.join(map(str,blob[i:i+32]))+',\n')
+            h.write('};\n')
+    output=BUILD/'nbtpm-companion' 
     command=[str(sdk/'usr/bin/qcc.exe'),'-Vgcc_ntoarmv7le_cpp','-O2','-Wall','-D_QNX_SOURCE','-DNBTPM_COMPANION_LAB','-march=armv7-a','-mfpu=vfpv3','-mfloat-abi=softfp','-I'+str(BUILD),'-I'+str(ROOT/'companion'),'-o',str(output),str(ROOT/'companion/agent.cpp'),str(ROOT/'companion/gap_service.cpp'),str(tls),'-lcrypto','-lz','-lsocket','-lang-c++']
     subprocess.run(command,env=environment,check=True)
     raw=output.read_bytes();assert raw[:7]==b'\x7fELF\x01\x01\x01' and struct.unpack_from('<HH',raw,16)==(2,40)

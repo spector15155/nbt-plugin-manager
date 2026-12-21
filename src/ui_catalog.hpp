@@ -2,6 +2,7 @@
 #ifndef NBTPM_UI_CATALOG_HPP
 #define NBTPM_UI_CATALOG_HPP
 #include "engine.hpp"
+#include <map>
 #ifdef __QNX__
 #include <spawn.h>
 #include <sys/statvfs.h>
@@ -58,39 +59,35 @@ inline std::string manifestVersion(const std::string& xml) {
     value=value.substr(first,last-first+1);
     return value.size()<=64 && token(value) && value.find("last-run.")!=0?value:"unknown";
 }
-inline std::string lastAndroidAutoBuild(const Layout& layout) {
-    std::string log=layout.root+"/dev/shmem/nbt-aad-app.log";
-    struct stat before;
-    if(lstat(log.c_str(),&before)!=0)return "unknown";
-    int flags=O_RDONLY|O_NONBLOCK;
-#ifdef O_NOFOLLOW
-    flags|=O_NOFOLLOW;
-#endif
-    bool readable=S_ISREG(before.st_mode);
-#ifdef __QNX__
-    readable=readable || S_TYPEISSHM(&before);
-#endif
-    if(!readable)return "unknown";
-    int fd=open(log.c_str(),flags);
-    if(fd<0)return "unknown";
-    struct stat opened;
-    char header[512];
-    ssize_t count=-1;
-    if(fstat(fd,&opened)==0 && opened.st_dev==before.st_dev && opened.st_ino==before.st_ino)
-        count=::read(fd,header,sizeof(header));
-    close(fd);
-    if(count<=0)return "unknown";
-    std::string data(header,static_cast<size_t>(count));
-    if(data.find("---- nbt-aad-app RAM log (")!=0)return "unknown";
-    const std::string prefix="  Build: ";
-    size_t start=data.find('\n');
-    if(start==std::string::npos || data.compare(++start,prefix.size(),prefix)!=0)return "unknown";
-    start+=prefix.size();
-    size_t end=data.find('\n',start);
-    if(end==std::string::npos)return "unknown";
-    std::string build=data.substr(start,end-start);
-    build=build.substr(0,build.find_first_of(" \r\t"));
-    return build.size()<=64 && token(build)?"last-run."+build:"unknown";
+// Package ids and HMI folder names need not match. Index the exact
+// manifest placements recorded by commitNbtpkg once per inventory.
+typedef std::map<std::string,std::string> PackageVersions;
+inline PackageVersions packageVersions(const Layout& l){
+    PackageVersions versions;
+    try{
+        const std::string dir=l.settings()+"/nbtpkg-registry";
+        if(!exists(dir))return versions;
+        path(dir);
+        std::vector<std::string> files=entries(dir);
+        for(size_t i=0;i<files.size();++i)try{
+            if(files[i].size()!=16 || files[i].find_first_not_of("0123456789abcdef")!=std::string::npos)continue;
+            std::string file=dir+"/"+files[i];path(file);
+            struct stat st=regular(file,65536);
+            if(st.st_uid!=geteuid() || (st.st_mode&0077) || st.st_nlink!=1)continue;
+            std::istringstream input(read(file,65536));
+            std::string magic,id,version,digest,op,dest;
+            if(!std::getline(input,magic) || magic!="NBTPM-NBTPKG-1" || !std::getline(input,id) ||
+               id.empty() || id.size()>64 || shaBytes(id).substr(0,16)!=files[i] ||
+               !std::getline(input,version) || version.size()>40 || !token(version) || version=="0.0.0" ||
+               !std::getline(input,digest) || !hex(digest) || !std::getline(input,op) || op.size()!=32 ||
+               op.find_first_not_of("0123456789abcdef")!=std::string::npos)continue;
+            while(std::getline(input,dest)){
+                if(dest.compare(0,11,"${plugins}/") && dest.compare(0,15,"${var_plugins}/"))continue;
+                if(!versions.insert(std::make_pair(dest,version)).second)versions[dest]="unknown";
+            }
+        }catch(const std::exception&){}
+    }catch(const std::exception&){}
+    return versions;
 }
 inline std::string versionLabel(const Row& row) {
     if(row.version.compare(0,9,"last-run.")==0)return "Last run: "+row.version.substr(9);
@@ -106,7 +103,7 @@ inline std::string liveManifest(const Layout& layout,unsigned source,const std::
 }
 inline std::string parkedManifest(const Layout& layout,unsigned source,const std::string& id){
     need(thirdPartyId(id),"PM028","Unsafe plugin id");
-    if(source==0) return layout.state+"/disabled/"+id+".manifest";
+    if(source==0 && exists(layout.state+"/registry/"+id))return layout.state+"/disabled/"+id+".manifest";
     // Stay on the plugin volume. /var is a different filesystem, so rename would fail.
     return layout.root+pluginRoot(source)+"/"+id+"/"+id+".manifest.disabled";
 }
@@ -216,6 +213,7 @@ inline Catalog collect(const Layout& layout) {
     const char* roots[]={"/fs/sda0/opt/hmi/ID5/data/ro/Plugins","/fs/sda0/opt/hmi/ID5/data/ro/PluginsCoded",
         "/fs/sda1/opt/hmi/data/ID5/Plugins","/fs/sda1/opt/hmi/data/ID5/PluginsCoded"};
     Catalog out;
+    const PackageVersions versions=packageVersions(layout);
     for(unsigned source=0;source<4;++source){
         if(source%2)continue; // Factory PluginsCoded trees never enter the user catalog.
         std::vector<std::string> folders=entries(layout.root+roots[source]);
@@ -242,11 +240,11 @@ inline Catalog collect(const Layout& layout) {
                 path(manifest);regular(manifest,16384);
                 std::string xml=read(manifest,16384);
                 row.autostart=startup(xml);
-                if(row.version=="unknown" || (id=="NbtAad" && row.version=="0.0.0")){
-                    row.version=manifestVersion(xml);
-                    if(row.version=="unknown" && source==0 && id=="NbtAad")
-                        row.version=lastAndroidAutoBuild(layout);
-                }
+                std::string dest=std::string(source==0?"${plugins}/":"${var_plugins}/")+id+"/"+id+".manifest";
+                PackageVersions::const_iterator pkg=versions.find(dest);
+                if(pkg!=versions.end())row.version=pkg->second;
+                if(row.version=="unknown" || row.version=="0.0.0")row.version=manifestVersion(xml);
+                if(row.version=="0.0.0")row.version="unknown";
                 if(live)row.enabled=1;
                 if(out.rows.size()==MaxRows){++out.omitted;continue;}
                 out.rows.push_back(row);

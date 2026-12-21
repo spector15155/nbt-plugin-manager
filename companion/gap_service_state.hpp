@@ -43,7 +43,7 @@ struct Candidate {
     Candidate(const NodeIdentity& n, const std::string& a) : node(n), address(a) {}
 };
 
-enum State { Idle, Registering, Waiting, CandidateReady, Failed, Stopping, Stopped };
+enum State { Idle, Registering, Waiting, CandidateReady, Failed, Stopping, Stopped, CheckingDial, DialReady };
 static const uint64_t kInitialPhoneWindowMs = 120000;
 static const uint64_t kRearmPhoneWindowMs = 30000;
 static const uint64_t kRequestCompleteWindowMs = 15000;
@@ -86,6 +86,14 @@ public:
         return true;
     }
 
+    bool beginDialCheck() {
+        if (state_ != Registering) return false;
+        state_ = CheckingDial;
+        return true;
+    }
+    void confirmDialCheck() {
+        if (state_ == CheckingDial) state_ = DialReady;
+    }
     bool registrationResult(bool ok, uint64_t nowMs) {
         if (state_ != Registering) return fail("unexpected registration response");
         if (!ok) return fail("Bluetooth service registration failed");
@@ -114,12 +122,24 @@ public:
         expectedAddress_=initialAddress_;
     }
 
+    // A request can end silently when the phone suspends. Never let it
+    // prevent the next request, even if the car stayed awake for hours.
+    void expireRequest(uint64_t now){
+        if(state_!=Waiting || !haveRequest_)return;
+        if(complete_ ? now<=completeAtMs_+kCompleteNodeWindowMs : now<=requestAtMs_+kRequestCompleteWindowMs)return;
+        haveRequest_=complete_=false;
+        requestAddress_.clear();candidateAddress_.clear();expectedAddress_=initialAddress_;
+    }
+    bool waitingForNode()const{return state_==Waiting && complete_;}
     bool event(uint32_t id, const std::string& address, const std::string& service, uint64_t nowMs) {
+        expireRequest(nowMs);
         // Other profiles, including Android Auto, share this GAP client. Their events stay on the lease.
         if (state_ != Waiting) return true;
         const std::string normalized = normalizeAddress(address);
         if (normalized.empty() || service.empty() || !isDebugService(service)) return true;
         if (id == kGapServiceRequestError) {
+            if(normalized!=requestAddress_)return true;
+            expectedAddress_=initialAddress_;
             haveRequest_ = false;
             complete_ = false;
             return true;
@@ -163,9 +183,7 @@ public:
         std::vector<NodeIdentity> fresh;
         for (size_t i = 0; i < nodes.size(); ++i) if (!heldAlready(nodes[i].path)) fresh.push_back(nodes[i]);
         // A request that never grew a new node stayed on a link another program already holds.
-        if (complete_ && fresh.empty() && nowMs > completeAtMs_ + kCompleteNodeWindowMs) {
-            complete_ = false; haveRequest_ = false; return true;
-        }
+        expireRequest(nowMs);
         if (fresh.size() != 1 || !complete_) return true;
         if (candidateTaken_) return fail("SPP node changed after candidate handoff");
         candidate_ = Candidate(fresh[0], candidateAddress_);

@@ -5,6 +5,7 @@
 #endif
 #include "session.hpp"
 #include "store_commit.hpp"
+#include "phone_helpers.hpp"
 #include "nbtpkg_install.hpp"
 #include "gap_service.hpp"
 #include "tls_stream.h"
@@ -21,7 +22,9 @@
 
 namespace {
 volatile sig_atomic_t stopped=0;
-void stopSignal(int){stopped=1;}
+volatile sig_atomic_t wakeFd=-1;
+void stopSignal(int){stopped=1;npm_companion::GapWake::signal(wakeFd);}
+
 std::string prefix;
 std::string pendingBinary;
 npmcompanion::AgentConfig pendingConfig;
@@ -95,6 +98,12 @@ std::string agentInformation(const npm::Layout& layout,const npmcompanion::Agent
     try{bootReady=ramRead(bootFile,128)==c.digest+"\n";}catch(const std::exception&){}
     std::ostringstream out;
     std::string manager="unknown",ssh="unknown";
+    if(storeKit.empty()){
+        struct stat st;
+        if(lstat((layout.plugins+"/NpmManager").c_str(),&st)!=0 && errno==ENOENT &&
+           lstat(npm::fixedStorePath(layout,5).c_str(),&st)!=0 && errno==ENOENT &&
+           lstat(layout.plugins.c_str(),&st)==0 && S_ISDIR(st.st_mode))manager="absent";
+    }
     int pid=-1;
     // Opening and closing our own lock file would release POSIX process locks.
     try{pid=serving?int(getpid()):int(npmcompanion::agentLockPid(layout));}catch(const std::exception&){}
@@ -154,6 +163,64 @@ public:
         out.mutations=(out.mapping==0 || (out.mapping==1 && !out.storeDigest.empty())) && (persistent || out.seconds>0);return out;
     }
     npm::uicatalog::Catalog inventory(){return npm::uicatalog::collect(layout);}
+    std::string applyAction(const std::string& op,const std::string& kit,const std::string& action,unsigned source,const std::string& id,const std::string& version){
+        npm::need(persistent && !stopped && pendingBinary.empty() && npm::deviceFingerprint(layout)==fp,"BT010","Installed agent and matching firmware required");
+        npmcompanion::RuntimeStatus before=status();
+        npm::need(before.hmiPid && before.storeDigest==kit,"BT007","Store changed. Refresh HU details.");
+        std::ostringstream stream;stream<<before.hmiPid;std::string pid=stream.str();
+        bool unload=action=="store-stop",remove=action=="store-remove",disable=action=="store-auto-off";
+        bool store=unload || remove || disable || action=="store-auto-on";
+        std::string path="/dev/shmem/nbtpm-phone-"+op;
+        npmcompanion::OwnedRam ram;
+        bool started=false,terminal=false;
+        std::string output;
+        try{
+            std::vector<std::string> values;
+            if(store){
+                npm::need(id=="NpmManager" && source==0,"BT001","Invalid store selection");
+                if(unload){
+                    npm::need(before.mapping==1,"PM030","Store is not confirmed running");
+                    ram.file(path,std::string((const char*)phoneUnload,sizeof(phoneUnload)),0700);
+                    values.push_back("unload-store");values.push_back(pid);
+                }else{
+                    if(remove)npm::need(before.mapping==0,"PM036","Stop the store before removing it.");
+                    ram.file(path,std::string((const char*)phoneLifecycle,sizeof(phoneLifecycle)),0700);
+                    values.push_back(remove?"remove-store":disable?"disable-store-autostart":"enable-store-autostart");
+                    values.push_back(op);values.push_back(pid);values.push_back(kit);
+                }
+            }else{
+                npm::need(kit==npm::storeKitDigest,"BT007","Update the store before managing plugins.");
+                npm::need(npm::uicatalog::thirdPartyId(id) && npm::token(version) &&
+                    (action=="auto-on" || action=="auto-off" || action=="start" || action=="stop" ||
+                     action=="enable" || action=="disable" || action=="remove"),"BT001","Unsupported plugin action");
+                path=npm::fixedStorePath(layout,5);
+                values.push_back("phone-plugin");values.push_back(action);values.push_back(id);
+                values.push_back(source==0?"0":"2");values.push_back(version);values.push_back(op);
+            }
+            char* args[8]={(char*)path.c_str(),0};
+            for(size_t i=0;i<values.size();++i)args[i+1]=(char*)values[i].c_str();
+            output=npmcompanion::runFixedHelper(path,args,started,terminal,true);
+            ram.clean();
+        }catch(...){if(!started || terminal)ram.clean();throw;}
+        if(output.find("status=complete\n")==std::string::npos && !(store && !unload && !remove &&
+           output.find(disable?"status=already_disabled\n":"status=already_enabled\n")!=std::string::npos)){
+            size_t pos=output.find("status=");
+            throw npm::Error("BT009",output.substr(pos==std::string::npos?0:pos,260));
+        }
+        if(unload){
+            npmcompanion::RuntimeStatus after=status();
+            npm::need(after.hmiPid==before.hmiPid && after.storeDigest==kit && after.mapping==0 &&
+                output.find("observation_status=unmapped\n")!=std::string::npos,"PM030","HMI did not confirm that the store stopped.");
+            return "Store stopped.";
+        }
+        if(remove)return "Store removed. Bluetooth agent kept.";
+        if(action=="remove")return "Plugin removed.";
+        if(store)return disable?"Store autostart off.":"Store autostart on.";
+        if(action=="start" || action=="stop")return action=="start"?"HMI accepted start.":"HMI accepted stop.";
+        if(action=="auto-on" || action=="auto-off")return "Plugin autostart updated.";
+        if(output.find("restart=0\n")!=std::string::npos)return action=="enable"?"Plugin enabled.":"Plugin disabled.";
+        return "Package updated. Restart iDrive before the next package change.";
+    }
     void validateArchive(const npmcompanion::OfferData& offer,const std::string& archive){
         if(offer.kind=="agent"){
             npm::need(persistent,"BT013","Installed agent required");
@@ -185,6 +252,12 @@ public:
     }
     void stop(){if(persistent)npmcompanion::markAgentStopped(layout);stopped=1;}
     std::string startSsh(){return npmcompanion::startStockSsh();}
+    std::string authenticatedPin;
+    void ownerBackup(bool issue,const std::string& value){
+        npm::need(persistent && !authenticatedPin.empty() && pendingBinary.empty(),"BT015","Installed agent required");
+        npmcompanion::AgentConfig config=npmcompanion::installedAgent(layout);
+        npmcompanion::OwnerBackup(layout,config).change(authenticatedPin,issue,value);
+    }
     npmcompanion::AgentState manageAgent(const std::string& action){
         npmcompanion::AgentState state;
         if(!npm::exists(npmcompanion::agentHome(layout))){npm::need(action=="status","BT011","Install the Bluetooth agent over ENET first");state.message="No installed Bluetooth agent";return state;}
@@ -199,7 +272,7 @@ public:
 bool readExact(nbt_companion::TlsStream& stream,void* buffer,unsigned length,uint64_t expiry,bool idle=false){
     unsigned done=0;uint64_t packetDeadline=idle?expiry:std::min(expiry,npmcompanion::nowMs()+20000);
     while(done<length && !stopped && npmcompanion::nowMs()<packetDeadline){
-        int n=stream.Read((char*)buffer+done,int(std::min(16384U,length-done)),1000);
+        int n=stream.Read((char*)buffer+done,int(std::min(16384U,length-done)),idle && !done?4000:1000);
         if(n==nbt_companion::TlsStream::Timeout)continue;
         if(n<=0)return false;if(!done && idle)packetDeadline=std::min(expiry,npmcompanion::nowMs()+20000);done+=unsigned(n);
     }
@@ -207,6 +280,39 @@ bool readExact(nbt_companion::TlsStream& stream,void* buffer,unsigned length,uin
 }
 bool writeExact(nbt_companion::TlsStream& stream,const std::string& data){
     unsigned done=0;while(done<data.size()){int n=stream.Write(data.data()+done,int(std::min(size_t(16384),data.size()-done)),1000);if(n<=0)return false;done+=unsigned(n);}return true;
+}
+// Public certificates only, over the car-initiated channel to a connected,
+// paired peer. Neither the greeting nor a claimed fingerprint grants a role.
+// OpenServerPem subsequently requires proof of the exact key for that pin.
+static bool publicBytes(int fd,char* bytes,size_t size,bool sending,uint64_t until){
+    while(size && !stopped && npmcompanion::nowMs()<until){
+        pollfd p={fd,short(sending?POLLOUT:POLLIN),0};
+        int ready=poll(&p,1,100);
+        if(ready<0 && errno==EINTR)continue;
+        if(ready<0 || (p.revents&(POLLERR|POLLNVAL|POLLHUP)))return false;
+        if(!ready)continue;
+        ssize_t n=sending ? ::write(fd,bytes,size) : ::read(fd,bytes,size);
+        if(n<0 && (errno==EAGAIN || errno==EINTR))continue;
+        if(n<=0)return false;
+        bytes+=n;size-=n;
+    }
+    return size==0;
+}
+static bool exchangeIdentity(int fd,const std::string& cert,const std::string& session,
+                             std::string& phoneCert,std::string& phonePin){
+    if(cert.empty() || cert.size()>8192 || session.size()!=32)return false;
+    const uint64_t until=npmcompanion::nowMs()+8000;
+    std::string greeting="NBTS3"+session;
+    greeting+=char(cert.size()>>8);greeting+=char(cert.size());greeting+=cert;
+    if(!publicBytes(fd,&greeting[0],greeting.size(),true,until))return false;
+    char header[66];
+    if(!publicBytes(fd,header,sizeof(header),false,until))return false;
+    phonePin.assign(header,64);
+    unsigned length=(unsigned char)header[64]*256u+(unsigned char)header[65];
+    if(!npm::hex(phonePin) || !length || length>8192)return false;
+    phoneCert.resize(length);
+    return publicBytes(fd,&phoneCert[0],length,false,until) &&
+        phoneCert.find("-----BEGIN CERTIFICATE-----")==0 && phoneCert.find('\0')==std::string::npos;
 }
 bool readKnock(int fd){
     const char* expected=npm_companion::kKnock;
@@ -234,9 +340,20 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
     }else{client=ramRead(prefix+"-client.pem",32768);npm::need(nbt_companion::CreateServerIdentity(certificate,key,error),"BT010","Cannot create secure identity: "+error);}
     ramText(prefix+"-server.pem",certificate,persistent && npm::exists(prefix+"-server.pem"));
     npm_companion::GapService gap;npm_companion::StartGuard guard;guard.nbtAadAbsent=true;
+    wakeFd=gap.wakeDescriptor();
     npm::need(gap.start(guard),"BT010",gap.lastError());uint64_t expires=persistent?~uint64_t(0):npmcompanion::nowMs()+ttl*1000ULL,readyDeadline=npmcompanion::nowMs()+15000;
-    while(!gap.registered() && !stopped && npmcompanion::nowMs()<readyDeadline){npm::need(gap.state()!=npm_companion::Failed,"BT010",gap.lastError());usleep(100000);}
-    npm::need(gap.registered() && !stopped,"BT010","Bluetooth service registration did not complete");
+    while(!gap.registered() && !stopped && npmcompanion::nowMs()<readyDeadline){
+        const npm_companion::State state=gap.state();
+        npm::need(state!=npm_companion::Failed,"BT010",gap.lastError());
+        if(state==npm_companion::DialReady)break;
+        if(persistent && state==npm_companion::CheckingDial){
+            npm_companion::Candidate unused;
+            gap.pollCarLink(unused);
+        }
+        usleep(100000);
+    }
+    const bool outboundOnly=persistent && gap.state()==npm_companion::DialReady;
+    npm::need((gap.registered() || outboundOnly) && !stopped,"BT010","Bluetooth registration and outbound readiness unconfirmed");
     if(fromBoot){
         try{
             if(storeAutostartObserved(layout)){
@@ -245,15 +362,17 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
             }
         }catch(const std::exception& error){fprintf(stderr,"Boot observation unavailable: %.240s\n",error.what());}
     }
-    publish(session,ttl,"waiting","Waiting for the enrolled phone to signal readiness",persistent && npm::exists(prefix+"-status"));
+    publish(session,ttl,"waiting",outboundOnly?"Outbound RFCOMM ready; waiting for the paired phone":"Waiting for the enrolled phone to signal readiness",persistent && npm::exists(prefix+"-status"));
     Backend runtime(fp,expires,persistent);npmcompanion::Inbox inbox(layout,session);npm_companion::Candidate candidate;
     unsigned connections=0;
     while(!stopped && npmcompanion::nowMs()<expires && (persistent || connections<8)){
       bool found=false;
+      if(persistent)trimInstalledLog();
       while(!stopped && npmcompanion::nowMs()<expires){
-        if(persistent)trimInstalledLog();
-        if(gap.nextCandidate(candidate,200) || gap.pollCarLink(candidate)){found=true;break;}
+        uint64_t now=npmcompanion::nowMs();
+        if((!outboundOnly && gap.nextCandidate(candidate,0)) || gap.pollCarLink(candidate)){found=true;break;}
         npm::need(gap.state()!=npm_companion::Failed,"BT010",gap.lastError());
+        if(!stopped)gap.waitForWork(persistent?-1:int(std::min<uint64_t>(30000,expires>now?expires-now:0)));
       }
       if(!found || stopped)break;
       {
@@ -277,10 +396,19 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         }
         ++connections;
         nbt_companion::TlsStream stream;
-        bool authenticated=stream.OpenServerPem(fd,certificate,key,client,pin,15000);
+        std::string phoneCert=client,phonePin=pin;
+        const bool ready=!persistent || (!candidate.address.empty() && exchangeIdentity(fd,certificate,session,phoneCert,phonePin));
+        const bool authenticated=ready && stream.OpenServerPem(fd,certificate,key,
+            phonePin==pin?client:phoneCert,phonePin,15000);
         try{if(authenticated){
             publish(session,ttl,"connected","Mutually authenticated phone connected",true);
-            npmcompanion::Session protocol(session,inbox,runtime);
+            runtime.authenticatedPin=phonePin;
+            bool owner=phonePin==pin;
+            if(!owner && persistent){
+                try{owner=npmcompanion::OwnerBackup(layout,npmcompanion::installedAgent(layout,false)).owns(phonePin);}
+                catch(const std::exception&){fprintf(stderr,"Additional owners unavailable\n");}
+            }
+            npmcompanion::Session protocol(session,inbox,runtime,owner);
             unsigned frames=0;
             while(!stopped && npmcompanion::nowMs()<expires && ++frames<=4096){
                 std::string h(npmcompanion::HeaderSize,'\0');if(!readExact(stream,&h[0],unsigned(h.size()),expires,true))break;
@@ -299,7 +427,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
       gap.releaseCarLink();
       publish(session,persistent?0:unsigned((expires-npmcompanion::nowMs())/1000),"waiting","Car link closed; waiting for another readiness signal",true);
     }
-    gap.stop();publish(session,0,"stopped",persistent?"Installed agent stopped for this HU session":"Debug agent stopped; no autostart",true);return 0;
+    wakeFd=-1;gap.stop();publish(session,0,"stopped",persistent?"Installed agent stopped for this HU session":"Debug agent stopped; no autostart",true);return 0;
 }
 int launchInstalled(const npmcompanion::AgentConfig& c,unsigned delay,pid_t* trial=0){
     npm::Layout l;prefix="/dev/shmem/nbtpm-bt-"+c.session;

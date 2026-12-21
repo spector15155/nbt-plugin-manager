@@ -35,7 +35,7 @@ int main(int argc,char** argv){
                 printf("NBTPM-STORE-REMOVAL-READY-1\n%s\n",task.installedKit().c_str());return 0;
             }
             npm::need((argc==4&&(action=="enable-store-autostart"||action=="disable-store-autostart"||action=="remove-store")) ||
-                      (argc==5&&action=="remove-store"),"PM036","Unknown store action");
+                      (argc==5&&(action=="remove-store"||action=="enable-store-autostart"||action=="disable-store-autostart")),"PM036","Unknown store action");
             npm::StoreLifecycle task(npm::Layout(),operation,pid,&inactive);
             if(argc==5)npm::need(task.installedKit()==argv[4],"PM036","Store changed after the readiness check. Check readiness again.");
             if(action=="remove-store")task.remove();else status=task.setAutostart(action=="enable-store-autostart");

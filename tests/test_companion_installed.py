@@ -34,6 +34,17 @@ int main(int argc,char** argv){
  assert(blocked && !npm::exists(npmcompanion::agentHome(l)));kill(child,SIGTERM);waitpid(child,0,0);
  npmcompanion::AgentConfig installed=npmcompanion::installAgent(l,source,c,"phone","server","private");
  assert(installed.session==c.session && !npmcompanion::agentAutostart(l,installed));
+ std::string peer(64,'d'),secret(64,'e'),another(64,'f');
+ npmcompanion::OwnerBackup owners(l,c);
+ assert(owners.owns(c.pin) && !owners.owns(peer));
+ bool rejected=false;try{owners.change(peer,true,npm::shaBytes(secret));}catch(const npm::Error&){rejected=true;}assert(rejected);
+ owners.change(c.pin,true,npm::shaBytes(secret));
+ rejected=false;try{owners.change(peer,false,another);}catch(const npm::Error&){rejected=true;}assert(rejected);
+ owners.change(peer,false,secret);
+ npmcompanion::OwnerBackup restored(l,c);
+ assert(restored.owns(c.pin) && restored.owns(peer) && !restored.owns(another));
+ rejected=false;try{restored.change(another,false,secret);}catch(const npm::Error&){rejected=true;}assert(rejected);
+ restored.change(peer,true,npm::shaBytes(another));
  std::string home=npmcompanion::agentHome(l);assert(npmcompanion::agentPrivate(home+"/server.key")=="private");
  // Repeated enrollment and a new process retain the installed session and keys.
  c.session=std::string(32,'d');assert(npmcompanion::installAgent(l,source,c,"phone","different","different").session==installed.session);
@@ -78,7 +89,7 @@ int main(int argc,char** argv){
  npm::writeNew(home+"/other","leave this alone");blocked=false;try{npmcompanion::removeAgent(l);}catch(const npm::Error&){blocked=true;}
  assert(blocked && npm::exists(home+"/agent") && npm::exists(home+"/server.key"));assert(unlink((home+"/other").c_str())==0);
  npmcompanion::removeAgent(l);assert(!npm::exists(home) && npm::read(source)=="synthetic agent");
- npmcompanion::Inbox inbox(l,std::string(32,'e'));Runtime runtime;npmcompanion::Session session(std::string(32,'e'),inbox,runtime);
+ npmcompanion::Inbox inbox(l,std::string(32,'e'));Runtime runtime;npmcompanion::Session session(std::string(32,'e'),inbox,runtime,true);
  npmcompanion::Frame f;f.type=npmcompanion::SshStart;f.id=1;
  npmcompanion::Frame reply=session.dispatch(f);assert(reply.flags==1 && runtime.ssh==1);
  npmcompanion::Writer fields;fields.text("enable");f.type=npmcompanion::AgentManage;f.id=2;f.data=fields.data;

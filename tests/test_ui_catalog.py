@@ -1,5 +1,6 @@
 """Bounded inventory, per-HMI snapshots and the production browse command on temporary files."""
 import os
+import hashlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -122,14 +123,40 @@ class UiCatalogTests(unittest.TestCase):
     marker=self.settings/'adopted-NpmDemo';marker.write_text('NBTPM-ADOPT-1\nNpmDemo\n')
     out=self.collect();self.assertIn('0 NpmDemo 1 1 4 1.7.4',out);self.assertEqual(path.read_bytes(),before)
     self.assertEqual(self.decode(out).returncode,0)
- def test_android_auto_last_run_build_is_distinguished_from_manifest_version(self):
+ def test_package_version_uses_exact_manifest_placement_for_all_plugins(self):
+    registry=self.settings/'nbtpkg-registry';registry.mkdir(mode=0o700)
+    for name,pkg,version in [('NbtAad','aa','1.9.76'),('NpmDemo','some.package','2.1.0-dev')]:
+        manifest=self.plugin(name)
+        manifest.write_text(manifest.read_text().replace('</plugin>','<version>0.0.0</version></plugin>'))
+        receipt=registry/hashlib.sha256(pkg.encode()).hexdigest()[:16]
+        receipt.write_text('\n'.join(['NBTPM-NBTPKG-1',pkg,version,'a'*64,'b'*32,'${plugins}/'+name+'/'+name+'.manifest','']))
+        receipt.chmod(0o600)
+        self.assertIn('0 '+name+' 1 0 0 '+version,self.collect())
+    self.plugin('NpmDemo',2)
+    self.assertIn('2 NpmDemo 1 0 0 unknown',self.collect())
+    receipt.chmod(0o666)
+    self.assertIn('0 NpmDemo 1 0 0 unknown',self.collect())
+ def test_missing_package_version_uses_manifest_not_ram_log(self):
     manifest=self.plugin('NbtAad')
-    (self.settings/'adopted-NbtAad').write_text('NBTPM-ADOPT-1\nNbtAad\n')
     log=self.root/'dev/shmem/nbt-aad-app.log';log.parent.mkdir(parents=True)
-    log.write_text('---- nbt-aad-app RAM log (/dev/shmem/nbt-aad-app.log, 5 MB cap) ----\n  Build: rhmiapp-44-gpswfd-usb-update-v1 (Nov 12 2026 19:00:00)\n')
-    self.assertIn('0 NbtAad 1 0 4 last-run.rhmiapp-44-gpswfd-usb-update-v1',self.collect())
+    log.write_text('---- nbt-aad-app RAM log (test) ----\n  Build: rhmiapp-44 (test)\n')
+    self.assertIn('0 NbtAad 1 0 0 unknown',self.collect())
     manifest.write_text(manifest.read_text().replace('</plugin>','<version>1.8.67</version></plugin>'))
-    self.assertIn('0 NbtAad 1 0 4 1.8.67',self.collect())
+    self.assertIn('0 NbtAad 1 0 0 1.8.67',self.collect())
+ def test_phone_plugin_actions_are_scoped_to_observed_row(self):
+    live=self.plugin('NpmDemo')
+    other=self.plugin('NpmDemo',2)
+    def action(verb,version='unknown',name='NpmDemo'):
+        return subprocess.run([str(self.manager),'--root',str(self.root),'phone-plugin',verb,name,'0',version,'f'*32],capture_output=True,text=True,timeout=10)
+    self.assertNotEqual(action('remove','1.2').returncode,0)
+    self.assertNotEqual(action('remove',name='NpmManager').returncode,0)
+    self.assertNotEqual(action('unrecognized').returncode,0)
+    for verb in ['auto-on','disable','enable','auto-off','remove']:
+        result=action(verb)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(live.exists(),verb not in ('disable','remove'))
+        self.assertTrue(other.exists())
+    self.assertTrue((self.roots[0].parent/('nbtpm-removed-'+'f'*32)/live.name).is_file())
  def test_production_autostart_changes_only_the_selected_manifest(self):
     ro=self.plugin('NpmDemo',0,auto='yes');user=self.plugin('NpmDemo',2,auto='yes')
     before=ro.read_bytes();pid=str(os.getpid())

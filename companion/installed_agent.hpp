@@ -6,7 +6,7 @@
 namespace npmcompanion {
 inline std::string agentHome(const npm::Layout& l){return l.root+"/fs/sda1/opt/nbtpm-bt";}
 struct AgentConfig {std::string session,pin,firmware,digest;};
-static const char kInstalledAgentVersion[]="0.2.18-dev";
+static const char kInstalledAgentVersion[]="0.2.24-dev";
 inline bool agentLogStat(const struct stat& s){
     bool type=S_ISREG(s.st_mode);
 #ifdef S_TYPEISSHM
@@ -19,6 +19,46 @@ inline std::string agentPrivate(const std::string& file,unsigned limit=32768){
     npm::need(s.st_uid==geteuid() && s.st_nlink==1 && (s.st_mode&07777)==0600,"BT011","Unsafe agent state: "+file);
     return npm::read(file,limit);
 }
+// The original AndroidKeyStore pin is immutable. Recovery only grants the
+// authenticated peer's own key, and consumes the outstanding backup atomically.
+class OwnerBackup {
+    std::string file,primary,proof;
+    std::vector<std::string> added;
+    void save(){
+        std::string data="NBTPM-OWNERS-1\n"+primary+"\n"+proof+"\n";
+        for(size_t i=0;i<added.size();++i)data+=added[i]+"\n";
+        npm::atomicText(file,data);
+        npm::need(agentPrivate(file,2048)==data,"BT015","Could not confirm owner list");
+    }
+public:
+    OwnerBackup(const npm::Layout& layout,const AgentConfig& config):primary(config.pin),proof("-"){
+        file=layout.settingsRoot.file("bt-owners-"+config.session);
+        if(!npm::exists(file))return;
+        std::istringstream input(agentPrivate(file,2048));
+        std::string magic,pin;
+        npm::need(std::getline(input,magic) && magic=="NBTPM-OWNERS-1" && std::getline(input,pin) &&
+            pin==primary && std::getline(input,proof) && (proof=="-" || npm::hex(proof)),"BT015","Invalid owner record");
+        while(std::getline(input,pin)){
+            npm::need(npm::hex(pin) && added.size()<16,"BT015","Invalid additional owner");
+            added.push_back(pin);
+        }
+    }
+    bool owns(const std::string& peer)const{
+        return peer==primary || std::find(added.begin(),added.end(),peer)!=added.end();
+    }
+    void change(const std::string& peer,bool issue,const std::string& value){
+        npm::need(npm::hex(peer) && npm::hex(value),"BT015","Invalid recovery request");
+        if(issue){
+            npm::need(owns(peer),"BT014","Owner access required");
+            proof=value;
+        }else{
+            npm::need(!owns(peer) && proof!="-" && npm::shaBytes(value)==proof,"BT015","Backup is invalid, replaced or already used");
+            npm::need(added.size()<16,"BT015","Owner list full");
+            added.push_back(peer);proof="-";
+        }
+        save();
+    }
+};
 inline AgentConfig agentAt(const std::string& home,bool verifyBinary=true){
     npm::path(home,true);struct stat folder;
     npm::need(lstat(home.c_str(),&folder)==0 && S_ISDIR(folder.st_mode) && folder.st_uid==geteuid() && (folder.st_mode&07777)==0700,"BT011","Install the Bluetooth agent over ENET first");

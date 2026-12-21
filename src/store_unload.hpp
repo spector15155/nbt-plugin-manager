@@ -41,7 +41,8 @@ class StoreUnload {
         stops();need(verifiedStoreKit(l)==kit && deviceFingerprint(l)==fp,"PM030","Store kit or firmware changed");
         need(privateRead("hmi-attempt",256)==fp+"\n","PM030","No matching consumed native attempt");
         const std::string identity=fp+"\n"+sha(fixedStorePath(l,1))+"\n"+library+"\n";
-        need(privateRead("boot-trial",4096)==identity,"PM030","Loaded trial identity differs");
+        const std::string trial=privateRead("boot-trial",4096);
+        need(trial==identity || trial==fp+"\n"+storeFileDigest(fixedStorePath(l,1),1)+"\n"+library+"\n","PM030","Loaded trial identity differs");
         loaded();
     }
 public:

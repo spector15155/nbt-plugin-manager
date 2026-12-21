@@ -744,7 +744,7 @@ int main(int argc, char** argv) {
         unsigned long selectedPid=strtoul(argv[3],0,10);npm::need(selectedPid>0 && selectedPid<=2147483647UL,"PM029","Invalid HMI PID");
         if(!strcmp(argv[1],"review-store")){
             uint64_t started=0;bool historical=false;std::string result="blocked",reason="";
-            try{result=npm::reviewStore(npm::Layout(),unsigned(selectedPid),inactiveStore,started,historical);}catch(const std::exception& error){reason=error.what();}
+            try{result=npm::reviewStore(npm::Layout(),unsigned(selectedPid),hotStoreCheck,started,historical);}catch(const std::exception& error){reason=error.what();}
             for(size_t i=0;i<reason.size();++i)if(reason[i]=='\n'||reason[i]=='\r')reason[i]=' ';
             printf("NBTPM-STORE-REVIEW-1\nstatus=%s\nkit_digest=%s\nhmi_pid=%lu\nhmi_start_ns=%llu\nhistorical_unload=%u\npersistent_writes=0\nruntime_requests=0\nreason=%.600s\nEND-NBTPM-STORE-REVIEW\n",result.c_str(),npm::storeKitDigest,selectedPid,(unsigned long long)started,historical?1U:0U,reason.c_str());
             return 0;

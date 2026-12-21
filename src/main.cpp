@@ -223,6 +223,60 @@ int main(int argc, char** argv) {
             return 0;
         }
         OperationLock operation(layout.settingsRoot);
+#if defined(NBTPM_PLUGIN_CONTROL) || defined(NBTPM_HOST)
+        if(command=="phone-plugin"){
+            need(argc==7 && uicatalog::requestId(argv[6]),"PM028","Invalid plugin request");
+            std::string action=argv[2],id=argv[3],source=argv[4],version=argv[5];
+            uicatalog::Catalog rows=uicatalog::collect(layout);
+            for(size_t i=0;i<rows.rows.size();++i){
+                uicatalog::Row row=rows.rows[i];
+                if(row.id!=id || source!=(row.source==0?"0":"2"))continue;
+                need(uicatalog::visible(row) && row.version==version,"PM028","Plugin changed. Refresh the list.");
+                need(!exists(layout.state+"/pending") && !exists(mountMarker()),"PM010","Unfinished HU operation");
+                if(action=="auto-on" || action=="auto-off"){
+                    need(row.kind!=3,"PM028","The package owns this manifest");
+                    uicatalog::setAutostart(layout,row,action=="auto-on");
+                }else if(action=="start" || action=="stop"){
+                    uicatalog::requireLoadTarget(layout,row);
+                    char* args[]={(char*)"nbtpm",(char*)(action=="stop"?"plugin-unload":"plugin-load"),argv[3],0};
+#ifdef NBTPM_PLUGIN_CONTROL
+                    discoveryMain(3,args);
+#else
+                    (void)args;
+#endif
+                    throw Error("PM028","No HMI confirmation");
+                }else if(row.kind!=3){
+                    need(action=="enable" || action=="disable" || action=="remove","PM028","Unknown plugin action");
+                    need(row.enabled<2 && !exists(layout.state+"/registry/"+id),"PM028","Unresolved plugin state");
+                    const std::string live=uicatalog::liveManifest(layout,row.source,id);
+                    const std::string parked=uicatalog::parkedManifest(layout,row.source,id);
+                    const std::string from=row.enabled?live:parked,to=row.enabled?parked:live;
+                    need(!exists(to),"PM028","Conflicting manifests");
+                    path(from);regular(from,16384);
+                    stopped(id);
+                    uicatalog::AppWrite volume(layout,row.source==0);
+                    if(action=="remove"){
+                        const std::string folder=parent(live);
+                        const std::string archive=parent(parent(folder))+"/nbtpm-removed-"+argv[6];
+                        path(folder);path(archive);
+                        need(!exists(archive) && fileRename(folder,archive)==0,"PM028","Cannot move plugin to backup");
+                    }else{
+                        need((action=="enable")==!row.enabled,"PM028","Plugin state changed");
+                        path(to);
+                        need(fileRename(from,to)==0,"PM028","Cannot change plugin state");
+                    }
+                    sync();volume.release();puts("restart=0");
+                }else{
+                    need(row.source==0 && (action=="enable" || action=="disable" || action=="remove"),"PM001","Unsupported package action");
+                    rebootGate();
+                    Plan update=plan(layout,action,id);
+                    perform(action,id,update.token);
+                }
+                puts("status=complete");return 0;
+            }
+            throw Error("PM028","Plugin not found. Refresh the list.");
+        }
+#endif
         if (command == "plan") {
             need(argc == 4, "PM005", "plan ACTION ARG"); rebootGate(); Plan p = plan(layout, argv[2], argv[3]);
             printf("%s\nConfirm token: %s\n", p.summary.c_str(), p.token.c_str()); return 0;
