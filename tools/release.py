@@ -1,4 +1,4 @@
-"""Prepare a signed NBT Store release locally. No network access unless --draft is set."""
+"""Prepare a signed NBT Store release locally. Use --prerelease --dry-run to build without publishing."""
 import argparse
 import hashlib
 import json
@@ -75,7 +75,7 @@ def check_assets(assets, public):
     return store["version"], agent["version"]
 
 
-def build(assets, sdk):
+def build(assets, sdk, prior=None):
     host = sdk / "host/win32/x86"
     env = dict(os.environ, QNX_HOST=host.as_posix(), QNX_TARGET=(sdk / "target/qnx6").as_posix(),
                PATH=str(host / "usr/bin") + os.pathsep + os.environ["PATH"])
@@ -91,6 +91,8 @@ def build(assets, sdk):
     run(make, "-B", *["build/lab/nbtpm-" + value for value in HELPERS.values()])
     if not (ROOT / "build/companion-tls/target/armv7/libnbt_companion_tls.a").exists():
         run(py, "tools/build_companion_tls.py")
+    if prior:
+        env["NBT_BUILD_AGENT_VERSION"] = increment(number(prior[1].removesuffix("-dev"))) + "-dev"
     assets.mkdir(parents=True)
     run(py, "tools/build_companion.py", "--android-root", assets.parents[3])
     for stem, target in HELPERS.items():
@@ -111,6 +113,8 @@ def build(assets, sdk):
         pin = digest(kit.read("bootstrap.npm"))
     (assets / "store-install/kit.sha256").write_bytes((pin + "\n").encode())
     from store_install_kit import STORE_VERSION
+    if prior:
+        STORE_VERSION = prior[0] if pin == prior[2] else increment(number(prior[0].removesuffix("-dev"))) + "-dev"
     (store / "metadata.properties").write_bytes(
         f"version={STORE_VERSION}\narchive.sha256={digest(archive.read_bytes())}\nmanifest.sha256={pin}\n".encode())
 
@@ -164,58 +168,177 @@ def verify_bundle(folder, version, public_key):
         raise ValueError("Bundle digest, version or size mismatch")
 
 
+
+ASSETS = ("manifest.json", "manifest.sig", "components.zip")
+BASELINE = (0, 1, 2)
+
+
+def number(version):
+    return tuple(map(int, validate_version(version).split(".")))
+
+
+def increment(v):
+    major, minor, patch = v
+    if patch >= 999:
+        minor, patch = minor + 1, -1
+    if minor > 999:
+        major, minor = major + 1, 0
+    if major > 999:
+        raise ValueError("Component version range exhausted")
+    return f"{major}.{minor}.{patch+1}"
+
+
+def versions(tags):
+    for tag in tags:
+        if tag.startswith("v"):
+            try:
+                yield number(tag[1:])
+            except ValueError:
+                continue
+
+
+def next_version(tags):
+    return increment(max([BASELINE, *versions(tags)]))
+
+
+def cli(*args):
+    gh = shutil.which("gh") or str(Path(os.getenv("ProgramFiles", "C:/Program Files")) / "GitHub CLI/gh.exe")
+    if not Path(gh).is_file():
+        raise SystemExit("Install GitHub CLI and run gh auth login first")
+    return subprocess.check_output([gh, *args], cwd=ROOT, text=True, encoding="utf-8").strip()
+
+
+def remote_tags():
+    # A tag or a draft reserves its number, but may have no downloadable kit.
+    rows = cli("api", f"repos/{REPO}/releases?per_page=100", "--paginate",
+               "--jq", '.[] | [.tag_name, .draft, ([.assets[] | select(.state=="uploaded") | .name] | join(","))] | @tsv')
+    reserved = cli("api", f"repos/{REPO}/tags?per_page=100", "--paginate", "--jq", ".[].name").splitlines()
+    complete = []
+    for row in rows.splitlines():
+        tag, draft, files = (row.split("\t") + ["", ""])[:3]
+        reserved.append(tag)
+        if draft == "false" and set(ASSETS).issubset(files.split(",")):
+            complete.append(tag)
+    return reserved, complete
+
+
+def download_release(tag, directory):
+    cli("release", "download", tag, "--repo", REPO, "--dir", str(directory),
+        *[arg for name in ASSETS for arg in ("--pattern", name)])
+
+
+def promote(version, dry_run):
+    tag = "v" + version
+    info = json.loads(cli("release", "view", tag, "--repo", REPO,
+                          "--json", "isDraft,isPrerelease,tagName"))
+    if info != {"isDraft": False, "isPrerelease": True, "tagName": tag}:
+        raise SystemExit("Only a published pre-release can be promoted")
+    tested = ROOT / "dist" / tag
+    with tempfile.TemporaryDirectory() as tmp:
+        download_release(tag, tmp)
+        for name in ASSETS:
+            local = tested / name
+            if not local.is_file() or local.read_bytes() != (Path(tmp) / name).read_bytes():
+                raise SystemExit(f"Missing or different tested asset: {local}")
+    if not dry_run:
+        print(cli("release", "edit", tag, "--repo", REPO, "--prerelease=false", "--latest"))
+    print(f"{tag}: all three assets match the local build")
+
+
+def prior_components(folder, version, public):
+    verify_bundle(folder, version, public)
+    data = json.loads((folder / "manifest.json").read_bytes())
+    with zipfile.ZipFile(folder / "components.zip") as z:
+        pin = z.read("store-install/kit.sha256").decode().strip()
+    return data["store"], data["agent"], pin
+
+
+def previous_build(dist, version, tags, public):
+    candidates = [v for v in versions(tags) if v < number(version)]
+    default = ("0.1.16-dev", "0.2.26-dev", "9b9dce9d368ed034ae069286794d4bfdeac605e4224e0d43fddbb1c32447ec99")
+    if not candidates or max(candidates) < BASELINE:
+        return default
+    previous = ".".join(map(str, max(candidates)))
+    folder = dist / ("v" + previous)
+    if folder.is_dir():
+        return prior_components(folder, previous, public)
+    if max(candidates) == BASELINE:
+        return default
+    with tempfile.TemporaryDirectory() as tmp:
+        download_release("v" + previous, tmp)
+        return prior_components(Path(tmp), previous, public)
+
+
+def clean_head():
+    if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT):
+        raise SystemExit("Commit changes and push the release commit before publishing")
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", type=validate_version)
+    parser.add_argument("version", nargs="?", type=validate_version)
     parser.add_argument("--assets", type=Path, help="Local validation of a previously built asset directory")
     parser.add_argument("--sdk", type=Path, default=Path("C:/QNX650"))
-    parser.add_argument("--draft", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--draft", action="store_true")
+    mode.add_argument("--prerelease", action="store_true", help="Publish a test build, choosing the next tag if omitted")
+    mode.add_argument("--promote", action="store_true", help="Mark the exact tested pre-release as stable")
+    parser.add_argument("--dry-run", action="store_true", help="Perform checks and build without writing to GitHub")
     args = parser.parse_args()
-    args.key = Path(os.environ.get("NBT_AGENT_SIGNING_KEY", Path.home()/".nbt-store/agent-signing.pem"))
-    if args.draft and args.assets:
-        parser.error("Drafts require a fresh build")
-    tag = "v" + args.version
-    if args.key.resolve().is_relative_to(ROOT.parent):
+    if args.assets and (args.draft or args.prerelease or args.promote):
+        parser.error("Publishing requires a fresh build")
+    if not args.version and not args.prerelease:
+        parser.error("Specify a version or use --prerelease for automatic numbering")
+    if args.promote:
+        return promote(args.version, args.dry_run)
+    dist = ROOT / "dist"
+    remote, published = remote_tags() if args.prerelease or args.draft else ([], [])
+    local = [p.name for p in dist.glob("v*") if (p / "manifest.json").is_file()]
+    tags = local + remote
+    version = args.version or next_version(tags)
+    tag = "v" + version
+    print(f"Preparing {tag}", flush=True)
+    publishing = (args.draft or args.prerelease) and not args.dry_run
+    if publishing:
+        if tag in remote:
+            parser.error(f"{tag} already exists on GitHub")
+        if args.prerelease and any(v >= number(version) for v in versions(remote)):
+            parser.error("Pre-release must be newer than existing remote versions")
+        head = clean_head()
+        cli("api", f"repos/{REPO}/commits/{head}", "--silent")
+    key_path = Path(os.environ.get("NBT_AGENT_SIGNING_KEY", Path.home()/".nbt-store/agent-signing.pem"))
+    if key_path.resolve().is_relative_to(ROOT.parent):
         parser.error("Keep the private signing key outside the workspace")
-    if args.draft:
-        gh = shutil.which("gh") or str(Path(os.getenv("ProgramFiles", "C:/Program Files")) / "GitHub CLI/gh.exe")
-        if not Path(gh).is_file():
-            parser.error("Install GitHub CLI and run gh auth login first")
-        if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT):
-            parser.error("Commit the release changes before preparing a draft")
-        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-        subprocess.run([gh, "api", f"repos/{REPO}/commits/{head}", "--silent"], check=True, cwd=ROOT)
-    key = serialization.load_pem_private_key(args.key.read_bytes(), password=None)
+    key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
     public = key.public_key()
-    output = ROOT / "dist" / tag
-    output.parent.mkdir(exist_ok=True)
-    names = ("manifest.json", "manifest.sig", "components.zip")
-    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+    output = dist / tag
+    dist.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dist) as tmp:
         assets = args.assets or Path(tmp) / "app/src/main/assets"
         if not args.assets:
-            build(assets, args.sdk.resolve())
+            prior = previous_build(dist, version, local + published, public) if number(version) > BASELINE else None
+            build(assets, args.sdk.resolve(), prior)
         staged = Path(tmp) / "release"
-        make_bundle(assets, staged, args.version, key)
-        verify_bundle(staged, args.version, public)
+        make_bundle(assets, staged, version, key)
+        verify_bundle(staged, version, public)
         if output.exists():
-            if any((output / name).read_bytes() != (staged / name).read_bytes() for name in names):
+            if any((output / name).read_bytes() != (staged / name).read_bytes() for name in ASSETS):
                 parser.error(f"{output} contains a different build. Choose a new release version.")
-            test_file = f"nbt-store-{args.version}.nbtkit"
+            test_file = f"nbt-store-{version}.nbtkit"
             if not (output / test_file).exists():
                 (staged / test_file).rename(output / test_file)
             elif (output / test_file).read_bytes() != (staged / test_file).read_bytes():
-                parser.error("Local test kit differs from the release. Refusing to draft.")
+                parser.error("Local test kit differs from the release. Refusing to publish.")
         else:
             staged.rename(output)
     print(f"Verified {output}")
-    if args.draft:
-        if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT) or (
-                subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != head):
-            parser.error("Build changed the checkout. Review generated pins and commit before drafting.")
-        subprocess.run([gh, "release", "create", tag, "--repo", REPO,
-                        "--draft", "--target", head, "--generate-notes",
-                        *[str(output / name) for name in names]],
-                       cwd=ROOT, check=True)
+    if publishing:
+        if clean_head() != head:
+            parser.error("HEAD changed during the build")
+        flags = ["--draft"] if args.draft else ["--prerelease", "--latest=false"]
+        print(cli("release", "create", tag, "--repo", REPO, *flags, "--target", head,
+                  "--generate-notes", *[str(output / name) for name in ASSETS]))
 
 
 if __name__ == "__main__":

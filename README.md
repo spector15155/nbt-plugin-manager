@@ -35,21 +35,31 @@ The [release tool](tools/release.py) builds the QNX components on Windows. The A
 
 Use Python 3.10+ with `cryptography`, QNX SDP 6.5 and the existing RSA-2048 agent key outside the workspace. The default key path is `~/.nbt-store/agent-signing.pem`. Set `NBT_AGENT_SIGNING_KEY` to override it. The Android app must trust the matching public key.
 
-```powershell
-python tools/release.py 0.1.2
-```
+### Publish a pre-release
 
-This builds the HMI, generates installer pins, rebuilds the helpers and agent, verifies the kit and writes `dist/v0.1.2/`. The directory contains `manifest.json`, `manifest.sig` and `components.zip`. Reusing a version with different bytes fails. Before release, bump the component versions for changed binaries. A changed installer also changes the agent that embeds it.
-
-Copy only `nbt-store-0.1.2.nbtkit` to your Android phone. Open **Tools → Import test kit (.nbtkit)** and select it. Check the versions in **Manage HU** and test installation before publishing. The test file contains the same signed manifest, signature and ZIP as the public release. The draft command checks that the rebuilt files match the tested kit byte for byte.
-
-Review the generated pins, commit the intended changes and push the release commit. With GitHub CLI authenticated and a clean checkout, prepare a draft from the same commit.
+Use a clean checkout and push the release commit first. Sign in with GitHub CLI. Run the following from the repository root to publish a **public** pre-release.
 
 ```powershell
-python tools/release.py 0.1.2 --draft
+python tools/release.py --prerelease
 ```
 
-Review the draft and publish it as a stable release when ready. Android follows the latest stable release. Keep all three asset names unchanged. Never replace a published kit under the same tag.
+The script picks the next numeric tag from local builds, GitHub tags, drafts and releases. For example, `v0.1.9` becomes `v0.1.10`. Each new kit increments the agent version to satisfy its update check. The Store version changes when its signed kit identity changes. Review and commit any regenerated installer pins before publishing.
+
+To build and test without uploading, run `python tools/release.py --prerelease --dry-run`. It reads GitHub metadata and writes a numbered directory under `dist/`. That number is reserved locally. To publish that exact test build, specify its number explicitly, for example `python tools/release.py 0.1.3 --prerelease`. A rebuild with different bytes stops before upload.
+
+### Test and promote
+
+1. Enable **Tools → Include unstable releases** in NBT Store. Download the pre-release, check the versions in **Manage HU** and test the installation.
+2. Keep the corresponding `dist/v0.1.3/` directory. The promotion command downloads the three release assets and compares them with your local copies.
+3. Substitute the version you tested and run the following command.
+
+```powershell
+python tools/release.py 0.1.3 --promote
+```
+
+This marks the same release as stable and latest without rebuilding, replacing assets or changing the tag. Add `--dry-run` to check the files without changing GitHub.
+
+For private testing, use `python tools/release.py 0.1.3` to build locally, then import the signed `.nbtkit` in Tools. The optional `--draft` command creates an unpublished GitHub draft. Android never lists drafts.
 
 ## Manage plugins
 

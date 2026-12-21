@@ -5,7 +5,7 @@ import argparse,hashlib,os,subprocess,struct
 ROOT=Path(__file__).resolve().parents[1]
 ANDROID=ROOT.parent/'nbt-workbench-android'
 BUILD=ROOT/'build/companion';BUILD.mkdir(parents=True,exist_ok=True)
-VERSION="0.2.26-dev"
+VERSION=os.environ.get("NBT_BUILD_AGENT_VERSION","0.2.26-dev")
 
 def signing_key():
     from cryptography.hazmat.primitives import serialization
@@ -46,11 +46,16 @@ def main():
             for i in range(0,len(blob),32): h.write(','.join(map(str,blob[i:i+32]))+',\n')
             h.write('};\n')
     output=BUILD/'nbtpm-companion' 
-    command=[str(sdk/'usr/bin/qcc.exe'),'-Vgcc_ntoarmv7le_cpp','-O2','-Wall','-D_QNX_SOURCE','-DNBTPM_COMPANION_LAB','-march=armv7-a','-mfpu=vfpv3','-mfloat-abi=softfp','-I'+str(BUILD),'-I'+str(ROOT/'companion'),'-o',str(output),str(ROOT/'companion/agent.cpp'),str(ROOT/'companion/gap_service.cpp'),str(tls),'-lcrypto','-lz','-lsocket','-lang-c++']
+    import re
+    if not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}-dev", VERSION):
+        raise ValueError("Invalid agent build version")
+    (BUILD/"agent_build_version.hpp").write_text(
+        f'static const char kInstalledAgentVersion[]="{VERSION}";\n', encoding="ascii", newline="\n")
+    command=[str(sdk/'usr/bin/qcc.exe'),'-Vgcc_ntoarmv7le_cpp','-O2','-Wall','-D_QNX_SOURCE','-DNBTPM_COMPANION_LAB','-DNBTPM_AGENT_BUILD_VERSION','-march=armv7-a','-mfpu=vfpv3','-mfloat-abi=softfp','-I'+str(BUILD),'-I'+str(ROOT/'companion'),'-o',str(output),str(ROOT/'companion/agent.cpp'),str(ROOT/'companion/gap_service.cpp'),str(tls),'-lcrypto','-lz','-lsocket','-lang-c++']
     subprocess.run(command,env=environment,check=True)
     raw=output.read_bytes();assert raw[:7]==b'\x7fELF\x01\x01\x01' and struct.unpack_from('<HH',raw,16)==(2,40)
     assert len(raw)<=8*1024*1024,'Agent exceeds explicit RAM upload budget'
-    for token in [b'NBTPMB01',b'NbtStoreDebug',b'NBTPM-BT-LEASE-1',b'/dev/nbtstore',b'BtCtrl',digest.encode()]:assert token in raw,token
+    for token in [VERSION.encode(),b'NBTPMB01',b'NbtStoreDebug',b'NBTPM-BT-LEASE-1',b'/dev/nbtstore',b'BtCtrl',digest.encode()]:assert token in raw,token
     if not (args.android_root/'app/src/main').is_dir():
         print('Built temporary agent:',output,'(pass --android-root to export APK assets)');return
     assets=args.android_root/'app/src/main/assets/companion';assets.mkdir(parents=True,exist_ok=True)
