@@ -30,7 +30,7 @@ int main(int argc,char** argv){
   }
   if(mode=="boot-id"){std::cout<<npm::storeBootSession(layout)<<"\n";return 0;}
   if(mode=="auto-first"||mode=="auto-repeat"||mode=="auto-next"){
-   npm::acquireStoreAutostart(layout,npm::deviceFingerprint(layout),std::string(32,mode=="auto-next"?'2':'1'),mode=="auto-first"?123:124,2000000000ULL);return 0;
+   npm::acquireStoreAutostart(layout,npm::storeJournalIdentity(layout),std::string(32,mode=="auto-next"?'2':'1'),mode=="auto-first"?123:124,2000000000ULL);return 0;
   }
   if(mode=="reinstall"){
    npm::StoreInstall task(layout,std::string(32,'a'),123,&inactive);task.begin();task.beforeUnload();task.afterUnload();task.handoff();return 0;
@@ -175,6 +175,13 @@ class StoreLifecycleTests(unittest.TestCase):
         self.assertIn('history=present\n', same.stdout)
         (history/'load-intent').unlink()
         self.assertIn('history=present\n', self.invoke(root, 'receipt')[1])
+
+    def test_autostart_after_firmware_change(self):
+        root = self.fixture()
+        self.invoke(root, 'enable')
+        (root/'fs/sda0/opt/hmi/ID5/lib/libAppFramework.A.so').write_bytes(b"updated framework")
+        self.invoke(root, 'auto-first')
+        self.invoke(root, 'auto-repeat', False)
 
     def test_autostart_once_per_hu_boot_and_history_retained(self):
         root = self.fixture()

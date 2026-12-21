@@ -36,6 +36,21 @@ inline std::string deviceFingerprint(const Layout& l) {
     for (unsigned i = 0; i < 3; ++i) hashes += sha(l.root + files[i], 128UL * 1024 * 1024) + "\n";
     return shaBytes(hashes);
 }
+// The profile field identifies one Store installation and its journals. Older
+// kits initialized it from the then-current firmware. Never compare a persisted
+// identity to a later firmware build when starting or updating the Store.
+inline std::string storeJournalIdentity(const Layout& l) {
+    const std::string file=l.configPath();
+    if (!exists(file)) return deviceFingerprint(l);
+    path(file);
+    struct stat st=regular(file,4096);
+    need(st.st_uid==geteuid() && !(st.st_mode&0022) && st.st_nlink==1,"PM002","Unsafe Store profile");
+    std::string raw=read(file,4096),magic,id,mode;
+    std::istringstream input(raw);
+    need(bool(input>>magic>>id>>mode) && hex(id) &&
+         raw=="NBTPM-DEVICE-1 "+id+" deny-local-packages\n","PM002","Invalid Store profile");
+    return id;
+}
 inline std::string policy(const Layout& l) {
     need(exists(l.configPath()), "PM002", "Device profile missing; inventory only");
     std::istringstream in(read(l.configPath())); std::string magic, fingerprint, local, extra;

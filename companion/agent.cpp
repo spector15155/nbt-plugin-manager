@@ -1,3 +1,4 @@
+#include "../src/transport_library.hpp"
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Explicit temporary service or an enrolled installed service started with the store.
 #ifndef NBTPM_COMPANION_LAB
@@ -89,7 +90,7 @@ std::string agentInformation(const npm::Layout& layout,const npmcompanion::Agent
         if(!flag && !npm::exists(path))storeAuto="off";
         if(flag && npm::exists(path)){
             const char* const* files=npm::storeHashesForKit(storeKit);
-            std::string key="NBTPM-STORE-AUTOSTART-1\n"+c.firmware+"\n"+files[0]+"\n"+files[1]+"\n";
+            std::string key="NBTPM-STORE-AUTOSTART-1\n"+npm::storeJournalIdentity(layout)+"\n"+files[0]+"\n"+files[1]+"\n";
             if(npm::privateStoreText(path).compare(0,key.size(),key)==0)storeAuto="on";
         }
     }catch(const std::exception&){}
@@ -331,11 +332,11 @@ bool readKnock(int fd){
 }
 
 int serve(const std::string& session,const std::string& pin,unsigned ttl,bool persistent=false,bool fromBoot=false){
-    npm::Layout layout;std::string fp=npm::deviceFingerprint(layout);npm::need(npmApprovedHmiProfile(fp),"BT010","Unreviewed HU firmware");
-    npm::need(npm::sha("/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8")=="adec5e17c4f4f4826de2eeee2aa2f3c5bf27de7e8edc3e107b79fa2ca6a88c10","BT010","Unreviewed DSI library");
+    npm::Layout layout;std::string fp=npm::deviceFingerprint(layout);npm::need(npmApprovedHmiProfile(fp),"BT010","Incompatible HMI layout");
+    npm::requireTransportLibrary("/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8","BT010");
     std::string client,certificate,key,error;
     if(persistent){
-        npmcompanion::AgentConfig c=npmcompanion::installedAgent(layout);npm::need(c.session==session && c.pin==pin && c.firmware==fp,"BT011","Installed enrollment or firmware changed");
+        npmcompanion::AgentConfig c=npmcompanion::installedAgent(layout);npm::need(c.session==session && c.pin==pin,"BT011","Installed enrollment changed");
         client=npmcompanion::agentPrivate(npmcompanion::agentHome(layout)+"/client.pem");certificate=npmcompanion::agentPrivate(npmcompanion::agentHome(layout)+"/server.pem");key=npmcompanion::agentPrivate(npmcompanion::agentHome(layout)+"/server.key");
     }else{client=ramRead(prefix+"-client.pem",32768);npm::need(nbt_companion::CreateServerIdentity(certificate,key,error),"BT010","Cannot create secure identity: "+error);}
     ramText(prefix+"-server.pem",certificate,persistent && npm::exists(prefix+"-server.pem"));
@@ -530,7 +531,7 @@ int main(int argc,char** argv){
     if(argc>=2 && (!strcmp(argv[1],"boot") || !strcmp(argv[1],"start-installed") || !strcmp(argv[1],"serve-installed") || !strcmp(argv[1],"control"))){
         try{
             npm::Layout l;npmcompanion::AgentConfig c=npmcompanion::installedAgent(l);
-            npm::need(npm::deviceFingerprint(l)==c.firmware && npmApprovedHmiProfile(c.firmware),"BT011","Installed agent firmware differs");prefix="/dev/shmem/nbtpm-bt-"+c.session;
+            npm::need(npmApprovedHmiProfile(c.firmware),"BT011","Incompatible HMI layout");prefix="/dev/shmem/nbtpm-bt-"+c.session;
             if(!strcmp(argv[1],"control")){
                 npm::need(argc==3,"BT011","Agent action required");std::string action=argv[2];
                 npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove" || action=="details" || action=="startup","BT011","Unknown agent action");
@@ -590,7 +591,12 @@ int main(int argc,char** argv){
             npm::need(npmApprovedHmiProfile(c.firmware) && ttl==0 && argv[0]==prefix+"-agent","BT011","Unsupported agent installation");
             c.digest=npm::sha(argv[0],8*1024*1024);
             if(npm::exists(npmcompanion::agentHome(l)) || npm::exists(npmcompanion::agentHome(l)+"-rollback"))
-                return updateInstalled(l,argv[0],c);
+                {
+                    // Preserve the original enrollment identifier across HU software updates.
+                    std::string home=npmcompanion::agentHome(l);
+                    c.firmware=npmcompanion::agentAt(npm::exists(home+"-rollback")?home+"-rollback":home).firmware;
+                    return updateInstalled(l,argv[0],c);
+                }
             std::string certificate,key,error;npm::need(nbt_companion::CreateServerIdentity(certificate,key,error,3650),"BT011",error);
             c=npmcompanion::installAgent(l,argv[0],c,ramRead(prefix+"-client.pem",32768),certificate,key);npmcompanion::clearAgentStop(l);return launchInstalled(c,0);
         }

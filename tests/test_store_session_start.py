@@ -35,6 +35,10 @@ class StoreSessionStartTests(unittest.TestCase):
  def write(self,name,text):p=self.state/name;p.write_text(text);p.chmod(0o600)
  def run_trial(self,mode='normal',ok=True):
   result=subprocess.run([str(self.binary),str(self.root),mode],capture_output=True,text=True,timeout=15);self.assertEqual(result.returncode,0 if ok else 1,result.stderr);return result
+ def test_manual_start_after_firmware_change(self):
+  (self.root/'fs/sda0/opt/hmi/ID5/bin/HmiMain3D').write_bytes(b"second firmware")
+  self.run_trial()
+  self.assertIn(self.fp,(self.state/'hmi-arm').read_text())
  def test_one_manual_trial_retains_previous_attempt_and_all_installed_files(self):
   before={str(p.relative_to(self.root)):p.read_bytes() for p in (self.root/'fs/sda0').rglob('*') if p.is_file()};self.run_trial()
   history=self.state/'store-start-session-2000000000000'

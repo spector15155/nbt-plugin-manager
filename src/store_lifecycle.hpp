@@ -87,7 +87,7 @@ private:
 public:
     StoreLifecycle(const Layout& layout,const std::string& id,unsigned process,Inactive check):l(layout),operation(id),pid(process),inactive(check){
         need(id.size()==32 && id.find_first_not_of("0123456789abcdef")==std::string::npos,"PM036","Invalid lifecycle operation");
-        fp=deviceFingerprint(l);
+        fp=storeJournalIdentity(l);
 #ifndef NBTPM_HOST
         need(geteuid()==0 && npmApprovedHmiProfile(fp),"PM036","Unsupported HU firmware");
 #endif
@@ -170,7 +170,7 @@ inline std::string readStoreAutostart(const Layout& l){
             if(manifest==canonical && !exists(grant))status="off";
             if(manifest!=canonical && exists(grant)){
                 const char* const* files=storeHashesForKit(kit);
-                std::string prefix="NBTPM-STORE-AUTOSTART-1\n"+deviceFingerprint(l)+"\n"+files[0]+"\n"+files[1]+"\n";
+                std::string prefix="NBTPM-STORE-AUTOSTART-1\n"+storeJournalIdentity(l)+"\n"+files[0]+"\n"+files[1]+"\n";
                 std::string saved=privateStoreText(grant);
                 if(saved.size()==prefix.size()+33 && saved.compare(0,prefix.size(),prefix)==0 &&
                    saved.find_first_not_of("0123456789abcdef",prefix.size())==saved.size()-1 &&
@@ -185,7 +185,7 @@ inline std::string confirmedStoreLifecycle(const Layout& l,const std::string& op
     need(operation.size()==32 && operation.find_first_not_of("0123456789abcdef")==std::string::npos &&
          (action=="enable" || action=="disable" || action=="remove"),"PM036","Invalid lifecycle receipt identity");
     const std::string journal=l.settings()+"/store-lifecycle-"+operation;
-    const std::string prefix="NBTPM-STORE-LIFECYCLE-1\n"+operation+"\n"+action+"\n"+deviceFingerprint(l)+"\n";
+    const std::string prefix="NBTPM-STORE-LIFECYCLE-1\n"+operation+"\n"+action+"\n"+storeJournalIdentity(l)+"\n";
     const std::string intent=privateStoreText(journal+"/intent",512);
     need(intent.size()==prefix.size()+65 && intent.compare(0,prefix.size(),prefix)==0 && intent[intent.size()-1]=='\n' &&
          privateStoreText(journal+"/complete",64)==action+"\n","PM036","Exact lifecycle completion record is unavailable");
@@ -200,7 +200,7 @@ inline std::string confirmedStoreLifecycle(const Layout& l,const std::string& op
         std::string manifest=read(fixedStorePath(l,1),4096);
         std::string canonical=canonicalStoreManifest(manifest),grant=l.settingsRoot.file("store-autostart");
         if(action=="enable"){
-            std::string expected="NBTPM-STORE-AUTOSTART-1\n"+deviceFingerprint(l)+"\n"+sha(l.plugins+"/NpmManager/libNpmManager.so")+"\n"+shaBytes(canonical)+"\n"+operation+"\n";
+            std::string expected="NBTPM-STORE-AUTOSTART-1\n"+storeJournalIdentity(l)+"\n"+sha(l.plugins+"/NpmManager/libNpmManager.so")+"\n"+shaBytes(canonical)+"\n"+operation+"\n";
             need(privateStoreText(grant)==expected && manifest!=canonical,"PM036","Store autostart is not enabled by this operation");
         }else need(manifest==canonical && !exists(grant),"PM036","Store autostart is still configured");
     }

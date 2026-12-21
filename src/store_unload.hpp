@@ -10,7 +10,7 @@ namespace npm {
 // Experimental, fixed NpmManager unload only. No remount, load, arm or reset.
 class StoreUnload {
     Layout l;unsigned pid;uint64_t started;OperationLock* lock;
-    std::string fp,kit,library;bool begun;
+    std::string liveFirmware,fp,kit,library;bool begun;
     mutable pthread_mutex_t observationLock;
     StoreUnload(const StoreUnload&);StoreUnload& operator=(const StoreUnload&);
     std::string file(const char* name) const{return l.settingsRoot.file(name);}
@@ -38,7 +38,7 @@ class StoreUnload {
         pthread_mutex_lock(&observationLock);started=o.before.started;pthread_mutex_unlock(&observationLock);
     }
     void verify(){
-        stops();need(verifiedStoreKit(l)==kit && deviceFingerprint(l)==fp,"PM030","Store kit or firmware changed");
+        stops();need(verifiedStoreKit(l)==kit && deviceFingerprint(l)==liveFirmware,"PM030","Store kit or firmware changed");
         need(privateRead("hmi-attempt",256)==fp+"\n","PM030","No matching consumed native attempt");
         const std::string identity=fp+"\n"+sha(fixedStorePath(l,1))+"\n"+library+"\n";
         const std::string trial=privateRead("boot-trial",4096);
@@ -50,9 +50,9 @@ public:
     const char* observation;const char* mappingAfter;
     explicit StoreUnload(unsigned selected,const Layout& layout=Layout()):l(layout),pid(selected),started(0),lock(0),begun(false),afterPid(0),samples(0),seconds(0),afterStarted(0),observation("not_started"),mappingAfter("unknown"){
         need(pthread_mutex_init(&observationLock,0)==0,"PM030","Cannot initialize observation lock");
-        need(pid>0,"PM030","Invalid HMI PID");fp=deviceFingerprint(l);
+        need(pid>0,"PM030","Invalid HMI PID");liveFirmware=deviceFingerprint(l);fp=storeJournalIdentity(l);
 #ifndef NBTPM_HOST
-        need(fp=="fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df82408f2" && npmApprovedHmiProfile(fp),"PM030","Live unload is restricted to the reviewed firmware");
+        need(npmApprovedHmiProfile(fp),"PM030","Incompatible HMI binaries for unload");
 #else
         need(!l.root.empty(),"PM030","Host fixture root required");
 #endif

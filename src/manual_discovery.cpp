@@ -26,6 +26,7 @@
 #define NBTPM_LOAD_QUERY 0
 #endif
 #include "fs.hpp"
+#include "transport_library.hpp"
 #include "manual_protocol.hpp"
 #if NBTPM_LOAD_QUERY
 #include "../hmi/start_guard.hpp"
@@ -162,7 +163,7 @@ bool loadPermissionAt(const npm::Layout& layout) {
         if (!npmguard::ready(layout,true,(long)time(NULL),&fingerprint)) {
             fprintf(stderr,"Start permission denied: missing, expired, consumed or inconsistent arm/checkpoint\n");return false;
         }
-        npm::need(npmApprovedHmiProfile(fingerprint),"PM002","Unreviewed firmware; no load request");
+        npm::need(npmApprovedHmiProfile(fingerprint),"PM002","Incompatible HMI layout; no load request");
         npm::need(!npm::exists(base+"volume-uncertain") && !npm::exists(layout.state+"/pending"),"PM010","Unfinished operation blocks startup");
         const std::string folder=layout.plugins+"/NpmManager";
         std::string identity=fingerprint+"\n"+npm::sha(folder+"/NpmManager.manifest")+"\n"+npm::sha(folder+"/libNpmManager.so")+"\n";
@@ -681,15 +682,10 @@ void data(void* self, void* stream) {
     }
 }
 template<class T> T symbol(void* library, const char* name) {
-    void* p = dlsym(library,name); npm::need(p != 0,"PM026","Missing pinned DSI symbol");
+    void* p = dlsym(library,name); npm::need(p != 0,"PM026","Missing required DSI symbol");
     return reinterpret_cast<T>(p);
 }
-void pin(const char* path, const char* expected) {
-    npm::path(path); struct stat before = npm::regular(path, 2*1024*1024);
-    npm::need(before.st_uid == 0 && !(before.st_mode & 07002),"PM026","Unsafe transport library metadata");
-    std::string raw = npm::read(path,2*1024*1024);
-    npm::need(npm::shaBytes(raw) == expected,"PM026","Transport library hash is not reviewed");
-}
+
 }
 int main(int argc, char** argv) {
 #if defined(NBTPM_STORE_UNLOAD)
@@ -772,13 +768,13 @@ int main(int argc, char** argv) {
         }
 #endif
         stage("pin_dsi");
-        pin("/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8","adec5e17c4f4f4826de2eeee2aa2f3c5bf27de7e8edc3e107b79fa2ca6a88c10");
+        npm::requireTransportLibrary("/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8","PM026");
         stage("pin_most");
-        pin("/fs/sda0/opt/sys/lib/libimp_sys_most_base_nbt.cpp-ne.so.17","63f534151854b50e9a8fd4cdd19f4d8837828d6c9a15ee9097dc97d609f3bc8f");
+        npm::requireTransportLibrary("/fs/sda0/opt/sys/lib/libimp_sys_most_base_nbt.cpp-ne.so.17","PM026");
         stage("dlopen");
         void* lib = dlopen("/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8",RTLD_NOW|RTLD_LOCAL);
         if (!lib) { const char* error=dlerror(); if(error) fprintf(stderr,"DSI library open failed: %.240s\n",error); }
-        npm::need(lib != 0,"PM026","Cannot open pinned DSI library");
+        npm::need(lib != 0,"PM026","Cannot open DSI library");
         stage("symbols");
         api.connection=symbol<Ctor>(lib,"_ZN14CDSIConnectionC1Ev");
         api.start=symbol<Ctor>(lib,"_ZN14CDSIConnection5startEv");

@@ -42,7 +42,15 @@ static void approved() {
 }
 static std::string identity() {
     std::string folder = parent(manifest());
-    return fingerprint() + "\n" + sha(manifest()) + "\n" + sha(folder + "/libNpmManager.so") + "\n";
+    std::string id;
+    if (exists(base()+"device.conf")) {
+        privateFile(base()+"device.conf");
+        std::string raw=read(base()+"device.conf",4096),tag;
+        std::istringstream input(raw);
+        need(bool(input>>tag>>id) && hex(id) && raw=="NBTPM-DEVICE-1 "+id+" deny-local-packages\n",
+             "PM002","Invalid Store profile");
+    } else id=fingerprint();
+    return id + "\n" + sha(manifest()) + "\n" + sha(folder + "/libNpmManager.so") + "\n";
 }
 static bool usbStop() {
     std::vector<std::string> mounts = entries(root + "/mnt");
@@ -138,7 +146,7 @@ int main(int argc, char** argv) {
             need(!exists(base()+"volume-uncertain"), "PM010", "Uncertain volume; refuse HMI permission");
             need(exists(base()+"boot-trial"), "PM011", "No armed trial; refuse HMI permission");
             std::string candidate = identity();
-            if (read(base()+"boot-trial", 4096) != candidate) return disable("Candidate or firmware changed");
+            if (read(base()+"boot-trial", 4096) != candidate) return disable("Store candidate changed");
             need(!exists(base()+"hmi-arm"), "PM011", "Existing HMI arm blocks handoff; never overwrite it");
             time_t clock = time(NULL);
             need(clock > 0 && (unsigned long long)clock <= 2147483647ULL, "PM022", "Clock is outside the HMI arm range");

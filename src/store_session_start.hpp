@@ -7,7 +7,7 @@ namespace npm {
 // No file installation, remount, automatic restart or same-session retry.
 class StoreSessionStart {
     Layout l;unsigned pid;StoreInstall::Inactive inactive;uint64_t started;
-    std::string fp,operation,history,checkpoint,attempt,arm;long issued;OperationLock* lock;bool begun,renewed,handed;
+    std::string liveFirmware,fp,operation,history,checkpoint,attempt,arm;long issued;OperationLock* lock;bool begun,renewed,handed;
     StoreSessionStart(const StoreSessionStart&);StoreSessionStart& operator=(const StoreSessionStart&);
     std::string state(const char* name)const{return l.settingsRoot.file(name);}
     std::string text(const std::string& path,unsigned limit=4096)const{
@@ -18,7 +18,7 @@ class StoreSessionStart {
         need(!exists(state("store-autostart")),"PM035","Disable store autostart before a separate one-time trial");
         for(unsigned i=0;i<9;++i){std::string p=i<5?l.plugins+"/NpmManager/"+storeNames[i]:l.state+"/"+storeNames[i];struct stat s=regular(p,2*1024*1024);
             need(s.st_uid==geteuid() && s.st_nlink==1 && !(s.st_mode&07022) && sha(p)==storeHashes[i],"PM035","Only the exact current store build may start");}
-        need(deviceFingerprint(l)==fp && text(l.configPath())=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM035","Firmware or profile changed");
+        need(deviceFingerprint(l)==liveFirmware && text(l.configPath())=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM035","Firmware or profile changed");
     }
     void stopped()const{
         const char* names[]={"hmi-disabled","volume-uncertain","registered-start.next-checkpoint"};
@@ -38,9 +38,9 @@ class StoreSessionStart {
     void journal(const char* name){writeNew(history+"/"+name,"NBTPM-STORE-SESSION-1\n"+operation+"\n"+storeKitDigest+"\n");sync();}
 public:
     StoreSessionStart(const Layout& layout,const std::string& id,unsigned processId,StoreInstall::Inactive check):l(layout),pid(processId),inactive(check),started(0),operation(id),issued(0),lock(0),begun(false),renewed(false),handed(false){
-        need(id.size()==32 && id.find_first_not_of("0123456789abcdef")==std::string::npos && pid && check,"PM035","Invalid start identity");fp=deviceFingerprint(l);
+        need(id.size()==32 && id.find_first_not_of("0123456789abcdef")==std::string::npos && pid && check,"PM035","Invalid start identity");liveFirmware=deviceFingerprint(l);fp=storeJournalIdentity(l);
 #ifndef NBTPM_HOST
-        need(npmApprovedHmiProfile(fp),"PM035","Unreviewed firmware");
+        need(npmApprovedHmiProfile(fp),"PM035","Incompatible HMI binaries");
 #endif
         installed();process();stopped();checkpoint=text(state("boot-attempt"),256);
         std::istringstream in(checkpoint);std::string magic,fingerprint,extra;

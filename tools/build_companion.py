@@ -5,7 +5,7 @@ import argparse,hashlib,os,subprocess,struct
 ROOT=Path(__file__).resolve().parents[1]
 ANDROID=ROOT.parent/'nbt-workbench-android'
 BUILD=ROOT/'build/companion';BUILD.mkdir(parents=True,exist_ok=True)
-VERSION="0.2.24-dev"
+VERSION="0.2.26-dev"
 
 def signing_key():
     from cryptography.hazmat.primitives import serialization

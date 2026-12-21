@@ -4,6 +4,7 @@ from pathlib import Path
 import hashlib, json, zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+STORE_VERSION = "0.1.16-dev"
 NAMES = ['libNpmManager.so', 'NpmManager.manifest', 'NpmManager.xml',
          'NpmManager_ALL_Texts.zip', 'NpmManager_ALL_Images.zip',
          'nbtpm', 'nbtpm-inspect', 'nbtpm-boot-guard', 'bootstrap.npm']
@@ -33,6 +34,6 @@ def build():
     header += 'const unsigned storeSizes[]={'+','.join(str(len(files[n])) for n in NAMES)+'};\n'
     header += 'const char* const storeHashes[]={'+','.join(json.dumps(hashlib.sha256(files[n]).hexdigest()) for n in NAMES)+'};\n}\n#endif\n'
     (ROOT/'src/store_install_pins.hpp').write_text(header, newline='\n')
-    print('Store 0.1.14-dev:', digest, output)
+    print('Store', STORE_VERSION, digest, output)
 
 if __name__ == '__main__': build()

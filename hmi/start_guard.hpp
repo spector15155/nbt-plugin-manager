@@ -30,7 +30,7 @@ inline bool ready(const npm::Layout& l, bool reviewedProfile, long now, std::str
     std::string bootMagic, bootFingerprint; long bootIssued;
     if (!(boot >> bootMagic >> bootFingerprint >> bootIssued) || (boot >> extra) ||
         bootMagic != "NBTPM-BOOT-ATTEMPT-1" || bootFingerprint != fingerprint || bootIssued != issued ||
-        fingerprint != npm::deviceFingerprint(l)) return false;
+        fingerprint != npm::storeJournalIdentity(l)) return false;
     if (checkedFingerprint) *checkedFingerprint = fingerprint;
     return true;
 }
@@ -46,7 +46,7 @@ inline bool acquire(const npm::Layout& l, bool reviewedProfile, long now) {
 inline bool allowed() {
     try {
         const npm::Layout l;
-        std::string fingerprint = npm::deviceFingerprint(l);
+        std::string fingerprint = npm::storeJournalIdentity(l);
         if (!npmApprovedHmiProfile(fingerprint)) return false;
 #ifdef __QNX__
         if(npm::exists(l.settingsRoot.file("store-autostart"))){

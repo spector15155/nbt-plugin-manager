@@ -9,7 +9,7 @@ namespace npm {
 class RegisteredStart {
     Layout layout;
     OperationLock operation;
-    std::string trial, arm, checkpoint, fp;
+    std::string trial, arm, checkpoint, fp, liveFirmware;
     bool begun, renewed;
     RegisteredStart(const RegisteredStart&);
     RegisteredStart& operator=(const RegisteredStart&);
@@ -55,16 +55,16 @@ class RegisteredStart {
         need(sha(core)=="9b6c81c96b362600f1f8ba178dd522506d6359ecd448bba94cae4e090d1eb730",
              "PM026","Initialization helper differs from the reviewed installed kit");
 #endif
-        need(deviceFingerprint(layout)==fp,"PM026","Firmware changed during registered start");
+        need(deviceFingerprint(layout)==liveFirmware,"PM026","Firmware changed during registered start");
         need(privateRead("boot-trial",4096)==trial,"PM026","Trial identity changed");
         stops();
     }
 public:
     explicit RegisteredStart(const Layout& l):layout(l),operation(l.settingsRoot),begun(false),renewed(false){
-        fp=deviceFingerprint(layout);
+        liveFirmware=deviceFingerprint(layout);fp=storeJournalIdentity(layout);
 #ifndef NBTPM_HOST
-        need(fp=="fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df82408f2" && npmApprovedHmiProfile(fp),
-             "PM026","Registered-start lifecycle is not reviewed for this firmware");
+        need(npmApprovedHmiProfile(fp),
+             "PM026","Incompatible HMI binaries for registered start");
 #else
         need(!layout.root.empty(),"PM026","Host fixture root required");
 #endif

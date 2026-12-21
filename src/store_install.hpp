@@ -20,7 +20,7 @@ public:
 private:
     Layout l; unsigned pid; uint64_t started; Inactive inactive, beforeUnloadCheck;
     OperationLock* lock;
-    std::string operation, source, plugin, tx, history, fp;
+    std::string operation, source, plugin, tx, history, fp, liveFirmware;
     const char* const* baseline;
     std::string oldAutostart[2];bool hadAutostart[2];
     std::string oldState[3]; bool fresh, current, begun, published, handed;
@@ -94,7 +94,7 @@ private:
         writeNew(history+"/"+phase,"NBTPM-STORE-INSTALL-1\n"+operation+"\n"+storeKitDigest+"\n");sync();
     }
     void beforePublication(bool requireUnmapped=false){
-        stopChecks();processCheck(requireUnmapped);need(deviceFingerprint(l)==fp,"PM029","Firmware changed");
+        stopChecks();processCheck(requireUnmapped);need(deviceFingerprint(l)==liveFirmware,"PM029","Firmware changed");
         if(fresh){absent(plugin);absent(l.state);}else checkOld();
     }
     static void preparationDirectory(const std::string& p,bool allow755){
@@ -140,7 +140,7 @@ private:
         need(saved=="NBTPM-STORE-INSTALL-1\n"+digest+"\n"+previousOperation+"\n","PM029","Previous installation intent format differs");
         OperationLock previousLock(l.settingsRoot);
         stopChecks();processCheck();checkOld();absent(history);absent(tx);
-        need(deviceFingerprint(l)==fp,"PM029","Firmware changed before completed-installation archival");
+        need(deviceFingerprint(l)==liveFirmware,"PM029","Firmware changed before completed-installation archival");
         const char* markers[]={"boot-trial","boot-attempt","hmi-attempt"};
         for(unsigned i=0;i<3;++i)need(privateText(state(markers[i]),4096)==oldState[i],"PM029","Previous trial changed before completed-installation archival");
         need(privateText(l.configPath(),4096)=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM029","Device profile changed");
@@ -178,7 +178,7 @@ private:
         // Keep every record; never clear a trial, partial copy or published kit.
         need(!fresh,"PM029","Fresh installation recovery is not qualified");
         OperationLock recoveryLock(l.settingsRoot);
-        stopChecks(true);processCheck();checkOld();need(deviceFingerprint(l)==fp,"PM029","Firmware changed before preparation archival");
+        stopChecks(true);processCheck();checkOld();need(deviceFingerprint(l)==liveFirmware,"PM029","Firmware changed before preparation archival");
         const char* markers[]={"boot-trial","boot-attempt","hmi-attempt"};
         for(unsigned i=0;i<3;++i)need(privateText(state(markers[i]),4096)==oldState[i],"PM029","Previous trial changed before preparation archival");
         need(privateText(l.configPath(),4096)=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM029","Device profile changed");
@@ -218,7 +218,7 @@ private:
         // RO only after validating that state; never use this for partial copies.
         if(retained && !explicitRecovery){sync();mountApp(false);}
         confirmApplicationVolume(l.root+"/fs/sda0",true);
-        stopChecks(true);processCheck();checkOld();need(deviceFingerprint(l)==fp,"PM029","Firmware changed after preparation validation");
+        stopChecks(true);processCheck();checkOld();need(deviceFingerprint(l)==liveFirmware,"PM029","Firmware changed after preparation validation");
         for(unsigned i=0;i<3;++i)need(privateText(state(markers[i]),4096)==oldState[i],"PM029","Previous trial changed after preparation validation");
         if(retained){if(!explicitRecovery)need(checkedPreparation(oldTx),"PM029","Preparation disappeared");}else absent(oldTx);
         std::string archive=l.settings()+"/store-aborted-"+oldOperation;absent(archive);
@@ -235,9 +235,9 @@ public:
         plugin=l.plugins+"/NpmManager";source=l.root+"/dev/shmem/npm-"+operation;
         tx=l.root+"/fs/sda0/opt/nbtpm-store-"+operation;
         history=l.settings()+"/store-install-"+std::string(storeKitDigest).substr(0,16);
-        fp=deviceFingerprint(l);
+        liveFirmware=deviceFingerprint(l);fp=storeJournalIdentity(l);
 #ifndef NBTPM_HOST
-        need(fp=="fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df82408f2" && npmApprovedHmiProfile(fp),"PM029","This HU firmware has not been reviewed");
+        need(npmApprovedHmiProfile(fp),"PM029","Incompatible HMI binaries or layout");
 #endif
         if(!recoverPreparation && matchesNew()){
             absent(state("volume-uncertain"));absent(l.state+"/pending");
@@ -331,16 +331,16 @@ public:
     }
     void handoff(){
         need(published && !handed && lock,"PM029","Cannot load without a verified publication");
-        need(matchesNew() && deviceFingerprint(l)==fp,"PM029","Installed kit changed before load");processCheck(true);
+        need(matchesNew() && deviceFingerprint(l)==liveFirmware,"PM029","Installed kit changed before load");processCheck(true);
         journal("load-intent");lock->releaseChecked();handed=true;
     }
 };
 // Called before uploading the kit. Reads only: no locks, remounts, journal writes,
 // DSI objects, registration, unload or load requests. Transaction checks repeat later.
 inline const char* reviewStore(const Layout& l,unsigned pid,StoreInstall::Inactive inactive,uint64_t& started,bool& historical){
-    std::string fp=deviceFingerprint(l);
+    std::string fp=storeJournalIdentity(l);
 #ifndef NBTPM_HOST
-    need(fp=="fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df82408f2"&&npmApprovedHmiProfile(fp),"PM029","This HU firmware has not been reviewed");
+    need(npmApprovedHmiProfile(fp),"PM029","Incompatible HMI binaries or layout");
 #endif
     const char* hard[]={"volume-uncertain","hmi-disabled","registered-start.next-checkpoint"};
     for(unsigned i=0;i<3;++i){std::string p=l.settingsRoot.file(hard[i]);path(p);need(!exists(p),"PM029","Unresolved installation state: "+p);}
