@@ -49,7 +49,7 @@ inline bool allowed() {
         std::string fingerprint = npm::storeJournalIdentity(l);
         if (!npmApprovedHmiProfile(fingerprint)) return false;
 #ifdef __QNX__
-        if(npm::exists(l.settingsRoot.file("store-autostart"))){
+        if(!npm::exists(l.settingsRoot.file("hmi-arm")) && npm::exists(l.settingsRoot.file("store-autostart"))){
             npm::QnxProcess hmi((unsigned)getpid());npm::modules::Identity hmiId=hmi.identity();
             return npm::acquireStoreAutostart(l,fingerprint,npm::storeBootSession(l),hmiId.pid,hmiId.started);
         }

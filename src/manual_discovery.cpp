@@ -30,6 +30,7 @@
 #include "manual_protocol.hpp"
 #if NBTPM_LOAD_QUERY
 #include "../hmi/start_guard.hpp"
+#include "store_manifest.hpp"
 #include "operation_lock.hpp"
 #include <iostream>
 #if defined(NBTPM_REGISTERED_CHECK)
@@ -90,7 +91,7 @@ npm::StoreUnload* registeredTrial=0;
 #elif defined(NBTPM_STORE_INSTALL)
 npm::StoreInstall* registeredTrial=0;
 npm::StoreSessionStart* sessionTrial=0;
-bool sessionStartMode=false;
+bool sessionStartMode=false,sessionRestartMode=false;
 void trialBegin(){if(sessionTrial)sessionTrial->begin();else registeredTrial->begin();}
 void trialHandoff(){if(sessionTrial)sessionTrial->handoff();else registeredTrial->handoff();}
 void trialBeforeUnload(){if(sessionTrial)sessionTrial->beforeUnload();else registeredTrial->beforeUnload();}
@@ -109,6 +110,13 @@ uint64_t hotStoreCheck(unsigned pid,uint64_t started,uint64_t dev,uint64_t ino){
               (strcmp(npm::modules::presence(observation),"unknown")!=0),
               "PM029","Cannot verify the HMI and Manager mapping before unload");
     return observation.before.started;
+}
+uint64_t runningStore(unsigned pid,uint64_t started,uint64_t dev,uint64_t ino){
+    npm::QnxProcess process(pid);
+    npm::modules::Observation o=npm::modules::inspect(process,pid,dev,ino);
+    npm::need(o.processStable && o.before.started && (!started || started==o.before.started) &&
+              !strcmp(npm::modules::presence(o),"present"),"PM035","Store is not confirmed running. Refresh HU details.");
+    return o.before.started;
 }
 uint64_t hotStoreUnmapped(unsigned pid,uint64_t started,uint64_t dev,uint64_t ino){
     for(unsigned attempt=0;attempt<8;++attempt){
@@ -166,7 +174,7 @@ bool loadPermissionAt(const npm::Layout& layout) {
         npm::need(npmApprovedHmiProfile(fingerprint),"PM002","Incompatible HMI layout; no load request");
         npm::need(!npm::exists(base+"volume-uncertain") && !npm::exists(layout.state+"/pending"),"PM010","Unfinished operation blocks startup");
         const std::string folder=layout.plugins+"/NpmManager";
-        std::string identity=fingerprint+"\n"+npm::sha(folder+"/NpmManager.manifest")+"\n"+npm::sha(folder+"/libNpmManager.so")+"\n";
+        std::string identity=fingerprint+"\n"+npm::storeFileDigest(folder+"/NpmManager.manifest",1)+"\n"+npm::sha(folder+"/libNpmManager.so")+"\n";
         struct stat trial=npm::regular(base+"boot-trial",4096);
         npm::need(trial.st_uid==geteuid() && !(trial.st_mode&0077) && trial.st_nlink==1 && npm::read(base+"boot-trial",4096)==identity,
                   "PM022","Installed plugin differs from the armed trial");
@@ -692,8 +700,9 @@ int main(int argc, char** argv) {
     if(argc!=3 || strcmp(argv[1],"unload-store"))return 1;
     bool permissionOnly=false;
 #elif defined(NBTPM_STORE_INSTALL)
-    if(argc!=4 || (strcmp(argv[1],"install-store") && strcmp(argv[1],"install-store-live") && strcmp(argv[1],"start-store") && strcmp(argv[1],"review-store") && strcmp(argv[1],"recover-store-preparation")))return 1;
-    sessionStartMode=!strcmp(argv[1],"start-store");
+    if(argc!=4 || (strcmp(argv[1],"install-store") && strcmp(argv[1],"install-store-live") && strcmp(argv[1],"start-store") && strcmp(argv[1],"restart-store") && strcmp(argv[1],"review-store") && strcmp(argv[1],"recover-store-preparation")))return 1;
+    sessionRestartMode=!strcmp(argv[1],"restart-store");
+    sessionStartMode=sessionRestartMode || !strcmp(argv[1],"start-store");
     bool permissionOnly=false;
 #elif defined(NBTPM_REGISTERED_CHECK)
     if(argc!=2 || strcmp(argv[1],"registered-start"))return 1;
@@ -749,7 +758,8 @@ int main(int argc, char** argv) {
             npm::StoreInstall recovered(npm::Layout(),argv[2],unsigned(selectedPid),inactiveStore,hotStoreCheck,true);
             printf("NBTPM-STORE-PREPARATION-RECOVERED-1\n%s\n",argv[2]);return 0;
         }
-        if(sessionStartMode)sessionTrial=new npm::StoreSessionStart(npm::Layout(),argv[2],unsigned(selectedPid),inactiveStore);
+        if(sessionStartMode)sessionTrial=new npm::StoreSessionStart(npm::Layout(),argv[2],unsigned(selectedPid),
+                sessionRestartMode?hotStoreUnmapped:inactiveStore,sessionRestartMode?runningStore:0);
         else {
             bool live=!strcmp(argv[1],"install-store-live");
             registeredTrial=new npm::StoreInstall(npm::Layout(),argv[2],unsigned(selectedPid),

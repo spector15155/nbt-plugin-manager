@@ -49,6 +49,13 @@ int main(){
     assert(advertisedStore(listed,sizeof(listed),mac)=="NbtStoreDebug");
     assert(advertisedStore(listed,sizeof(listed)-1,mac).empty());
     assert(advertisedStore(listed,sizeof(listed),"11:22:33:44:55:66").empty());
+    std::vector<SeenPhone> devices;
+    SeenPhone phone;phone.address=mac;phone.connection=2;
+    assert(!singleStoreTarget(devices,mac));
+    devices.push_back(phone);assert(singleStoreTarget(devices,mac));
+    assert(!singleStoreTarget(devices,"11:22:33:44:55:66"));
+    phone.address="11:22:33:44:55:66";devices.push_back(phone);
+    assert(!singleStoreTarget(devices,mac));
     GapWake wake;assert(wake.writer()>=0);
     wake.notify();long long start=millis();wake.wait(-1);assert(millis()-start<1000);
     pthread_t thread;assert(!pthread_create(&thread,0,notify,&wake));

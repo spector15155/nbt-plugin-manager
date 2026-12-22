@@ -170,6 +170,12 @@ inline std::string advertisedStore(const uint8_t* p,uint32_t n,const std::string
     return "";
 }
 
+// Some GAP versions omit custom SDP records. A single connected, paired
+// device can be tried once by Store service name, never by a generic profile.
+inline bool singleStoreTarget(const std::vector<SeenPhone>& phones,const std::string& expected){
+    return phones.size()==1 && !expected.empty() && phones[0].address==expected;
+}
+
 inline bool parseCarConnect(const uint8_t* p, uint32_t n, std::string* address, std::string* service, uint32_t* error) {
     DialReader r(p, n);
     *address = colonAddress(r.str());

@@ -10,8 +10,11 @@ inline void fixtureSync(){}
 #include <iostream>
 std::string mode;
 uint64_t inactive(unsigned,uint64_t start,uint64_t,uint64_t){npm::need(mode!="mapped","PM035","Mapped");return mode=="same-hmi"?999000000000ULL:mode=="changed" && start?start+1:2000000000000ULL;}
+uint64_t running(unsigned,uint64_t,uint64_t,uint64_t){npm::need(mode!="restart-missing","PM035","Not running");return 999000000000ULL;}
+uint64_t unmapped(unsigned,uint64_t start,uint64_t,uint64_t){npm::need(mode!="restart-stuck","PM035","Still mapped");return mode=="restart-changed"?start+1:start;}
 int main(int argc,char** argv){if(argc!=3)return 2;mode=argv[2];umask(0077);try{
- npm::StoreSessionStart trial(npm::Layout(argv[1]),std::string(32,'a'),123,inactive);trial.begin();
+ bool restart=mode.find("restart")==0;
+ npm::StoreSessionStart trial(npm::Layout(argv[1]),std::string(32,'a'),123,restart?unmapped:inactive,restart?running:0);trial.begin();
  if(mode=="stop-before-unload")return 0;
  trial.beforeUnload();trial.afterUnload();trial.handoff();std::cout<<"ACKNOWLEDGED";return 0;
  }catch(const std::exception& error){std::cerr<<error.what();return 1;}}
@@ -35,6 +38,22 @@ class StoreSessionStartTests(unittest.TestCase):
  def write(self,name,text):p=self.state/name;p.write_text(text);p.chmod(0o600)
  def run_trial(self,mode='normal',ok=True):
   result=subprocess.run([str(self.binary),str(self.root),mode],capture_output=True,text=True,timeout=15);self.assertEqual(result.returncode,0 if ok else 1,result.stderr);return result
+ def test_restart_same_hmi_only_after_unmapping(self):
+  self.run_trial('restart')
+  self.assertTrue((self.state/'hmi-arm').exists())
+  self.run_trial('restart',ok=False)
+ def test_restart_missing_mapping(self):self.run_trial('restart-missing',ok=False)
+ def test_restart_unload_failure(self):
+  self.run_trial('restart-stuck',ok=False)
+  self.assertFalse((self.state/'hmi-arm').exists())
+ def test_restart_changed_hmi(self):self.run_trial('restart-changed',ok=False)
+ def test_agent_entry_preserves_trial_identity(self):
+  manifest=self.root/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest'
+  data=manifest.read_bytes().replace(b'<autoStart>no</autoStart>',b'<autoStart>yes</autoStart>')
+  self.assertIn(b'<autoStart>yes</autoStart>',data)
+  manifest.write_bytes(data+b'changed');self.run_trial(ok=False)
+  manifest.write_bytes(data);self.run_trial()
+  self.assertEqual(manifest.read_bytes(),data)
  def test_manual_start_after_firmware_change(self):
   (self.root/'fs/sda0/opt/hmi/ID5/bin/HmiMain3D').write_bytes(b"second firmware")
   self.run_trial()

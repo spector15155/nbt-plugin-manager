@@ -201,12 +201,12 @@ struct GapService::Impl {
     std::string dialAddress,dialService;
     std::vector<SeenPhone> connected;
     size_t phoneIndex;
-    bool initialDiscovery;
+    bool initialDiscovery,singleTargetOnly;
     GapWake wake;
     uint64_t dialNotBefore, knockUntil, nextDial;
     bool dialHanded, dialBusy;
     Impl() : client(NULL), registered(false), registrationAttempted(false), registrationComplete(false),
-        deregisterDone(false), deregisterError(0xffffffffu), dialPhase(DialIdle), phoneIndex(0), initialDiscovery(true), dialNotBefore(0), knockUntil(0),
+        deregisterDone(false), deregisterError(0xffffffffu), dialPhase(DialIdle), phoneIndex(0), initialDiscovery(true), singleTargetOnly(false), dialNotBefore(0), knockUntil(0),
         nextDial(0), dialHanded(false), dialBusy(false) {
         pthread_mutex_init(&mutex, NULL);
     }
@@ -217,7 +217,7 @@ struct GapService::Impl {
            dialHanded || dialBusy || dialPhase!=DialIdle)return;
         std::string peer=colonAddress(address);
         if(peer.empty() || (knockUntil && now<knockUntil))return;
-        dialAddress=peer;dialService=kStoreServiceName;
+        dialAddress=peer;dialService=kStoreServiceName;singleTargetOnly=false;
         dialNotBefore=std::max(now+700,nextDial);
         knockUntil=now+kKnockWindowMs;
         printf("[GapService] readiness signal received (%s)\n",source);
@@ -231,6 +231,22 @@ struct GapService::Impl {
         dialNotBefore=now;knockUntil=now+kKnockWindowMs;
     }
 
+    void finishServiceLookup(const std::string& token,uint64_t now){
+        dialBusy=false;dialNotBefore=0;
+        dialService=token;
+        singleTargetOnly=token.empty() && singleStoreTarget(connected,dialAddress);
+        if(singleTargetOnly)dialService=kStoreServiceName;
+        if(!dialService.empty()){
+            // Confirm the candidate is still paired and connected before dialing.
+            dialPhase=DialIdle;
+            knockUntil=now+kKnockWindowMs;
+            printf("[GapService] Store service lookup: %s; checking connection\n",
+                   singleTargetOnly?"single phone, try by name":"advertised");
+        }else if(++phoneIndex<connected.size()){
+            dialAddress=connected[phoneIndex].address;
+        }else{dialPhase=DialIdle;knockUntil=0;}
+    }
+
     bool onCarMessage(uint32_t type, uint32_t id, const uint8_t* payload, uint32_t len) {
         if((type==0x204 || type==0x200) && id==kInfDeviceListChanged){
             if((!registered && state.state()!=DialReady) || dialBusy || dialHanded || knockUntil || dialPhase!=DialIdle)return false;
@@ -241,14 +257,7 @@ struct GapService::Impl {
         }
         if(type==0x200 && id==kRspServiceListQuery){
             if(dialPhase!=DialServices || !dialBusy)return false;
-            dialService=advertisedStore(payload,len,dialAddress);
-            dialBusy=false;dialNotBefore=0;
-            if(!dialService.empty()){
-                // Recheck the phone's connection before opening the return link.
-                dialPhase=DialIdle;
-            }else if(++phoneIndex<connected.size()){
-                dialAddress=connected[phoneIndex].address;
-            }else{dialPhase=DialIdle;knockUntil=0;}
+            finishServiceLookup(advertisedStore(payload,len,dialAddress),monotonicMs());
             return true;
         }
         if (type == 0x200 && id == kRspDeviceListGet) {
@@ -260,9 +269,10 @@ struct GapService::Impl {
                 printf("[GapService] device list confirmed; outbound RFCOMM only\n");
                 fflush(stdout);
             }
-            // Discovery requires advertised Store service evidence before connecting.
+            // Revalidate the target against a fresh device list.
             bool discovery=dialAddress.empty();
-            bool eligible=parsed && !dialAddress.empty() && isConnectedPhone(phones,dialAddress);
+            bool eligible=parsed && !dialAddress.empty() && isConnectedPhone(phones,dialAddress) &&
+                          (!singleTargetOnly || singleStoreTarget(phones,dialAddress));
 
             dialBusy=false;
             dialPhase=eligible?DialConnect:DialIdle;
@@ -285,7 +295,7 @@ struct GapService::Impl {
                 dialAddress = address; dialPhase = DialNode; dialNotBefore = monotonicMs();
                 printf("[GapService] car dial accepted\n"); fflush(stdout);
             } else {
-                (void)error;
+                printf("[GapService] Store return link rejected, parsed=%d error=%u\n",int(parsed),unsigned(error));fflush(stdout);
                 dialPhase = DialIdle; knockUntil = 0;
             }
             return true;
@@ -571,7 +581,10 @@ bool GapService::pollCarLink(Candidate& out) {
     State phase=impl_->state.state();
     if ((!impl_->registered && phase!=CheckingDial && phase!=DialReady) || impl_->dialHanded) { pthread_mutex_unlock(&impl_->mutex); return false; }
     uint64_t now = monotonicMs();
-    if (impl_->dialBusy && now >= impl_->dialNotBefore) {
+    if(impl_->dialBusy && impl_->dialPhase==Impl::DialServices && now>=impl_->dialNotBefore){
+        printf("[GapService] Store service lookup timed out\n");
+        impl_->finishServiceLookup("",now);
+    }else if (impl_->dialBusy && now >= impl_->dialNotBefore) {
         impl_->dialBusy = false;
         impl_->dialPhase = Impl::DialIdle;
         impl_->knockUntil = 0;
@@ -629,7 +642,12 @@ bool GapService::pollCarLink(Candidate& out) {
     if(services)Client::putString(payload,address.c_str());
     if(!client->send(connect?kReqServiceConnect:services?kReqServiceListQuery:kReqDeviceListGet,payload)){
         pthread_mutex_lock(&impl_->mutex);
-        impl_->dialBusy=false;impl_->dialPhase=Impl::DialIdle;impl_->knockUntil=0;
+        if(services && impl_->dialPhase==Impl::DialServices && impl_->dialBusy){
+            impl_->finishServiceLookup("",monotonicMs());
+            impl_->wake.notify();
+        }else{
+            impl_->dialBusy=false;impl_->dialPhase=Impl::DialIdle;impl_->knockUntil=0;
+        }
         pthread_mutex_unlock(&impl_->mutex);
     }
     return false;
