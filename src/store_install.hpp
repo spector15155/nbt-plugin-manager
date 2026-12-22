@@ -309,6 +309,16 @@ public:
             need(fileRename(tx+"/new-plugin",plugin)==0,"PM029","Cannot publish complete plugin directory");
             if(fresh)need(fileRename(tx+"/new-helper",l.state)==0,"PM029","Cannot publish helper directory");
             else for(unsigned i=5;i<9;++i)need(fileRename(tx+"/new-helper/"+storeNames[i],installed(i))==0,"PM029","Cannot publish paired helper");
+            // The Store grant belongs to the old build, but the independent
+            // agent setting must still have its HMI entry after an upgrade.
+            if(exists(l.root+"/fs/sda1/opt/nbtpm-bt/autostart")){
+                std::string data=read(installed(1),4096);
+                const std::string no="<autoStart>no</autoStart>";
+                need(shaBytes(data)==storeHashes[1] && data.find(no)!=std::string::npos,"PM029","Unexpected staged manifest");
+                data.replace(data.find(no),no.size(),"<autoStart>yes</autoStart>");
+                writeNew(tx+"/agent-entry",data,0644);
+                need(fileRename(tx+"/agent-entry",installed(1))==0,"PM029","Cannot restore agent startup entry");
+            }
             sync();need(matchesNew(),"PM029","Installed store verification failed");mountApp(false);
         }catch(...){try{mountApp(false);}catch(...){}throw;}
         need(unlink(state("volume-uncertain").c_str())==0,"PM029","Read-only publication is unconfirmed");sync();published=true;journal("files-installed");

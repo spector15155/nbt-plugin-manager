@@ -19,6 +19,8 @@ static const char kCarDialDevice[] = "BtCtrl";
 static const char kCarDialInstance[] = "nbtstore";
 static const char kCarDialNode[] = "/dev/nbtstore";
 static const uint32_t kReqDeviceListGet = 0x13;
+static const uint32_t kReqServiceListQuery = 0x19;
+static const uint32_t kRspServiceListQuery = 0x8000002e;
 static const uint32_t kReqServiceConnect = 0x1a;
 static const uint32_t kRspDeviceListGet = 0x80000028;
 static const uint32_t kRspServiceConnect = 0x8000002f;
@@ -156,6 +158,16 @@ inline bool parsePhones(const uint8_t* p, uint32_t n, bool reply, std::vector<Se
 inline bool isConnectedPhone(const std::vector<SeenPhone>& phones,const std::string& address) {
     for(size_t i=0;i<phones.size();++i)if(phones[i].address==address)return true;
     return false;
+}
+
+// Only use a service explicitly advertised by this connected, paired phone.
+inline std::string advertisedStore(const uint8_t* p,uint32_t n,const std::string& expected) {
+    DialReader r(p,n);
+    if(r.u32()!=0 || !r.ok() || expected.empty() || colonAddress(r.str())!=expected)return "";
+    std::vector<std::string> names;
+    if(!readNameList(r,&names))return "";
+    for(size_t i=0;i<names.size();++i)if(sameStoreService(names[i]))return names[i];
+    return "";
 }
 
 inline bool parseCarConnect(const uint8_t* p, uint32_t n, std::string* address, std::string* service, uint32_t* error) {

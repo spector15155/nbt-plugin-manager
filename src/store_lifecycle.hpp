@@ -93,6 +93,16 @@ public:
 #endif
         folder=l.plugins+"/NpmManager";kit=verifiedStoreKit(l);journal=l.settings()+"/store-lifecycle-"+operation;
     }
+    // The HMI manifest is a shared entry point. Only the Store grant opens the UI.
+    void agentEntry(bool enabled){
+        OperationLock lock(l.settingsRoot);clear();
+        need(verifiedStoreKit(l)==kit,"PM036","Installed store changed");
+        if(exists(state("store-autostart")))return;
+        if(enabled)need(kit==storeKitDigest,"PM036","Update Store to support agent-only startup.");
+        std::string data=read(folder+"/NpmManager.manifest",4096);
+        std::string canonical=canonicalStoreManifest(data);
+        if((data!=canonical)!=enabled)manifest(canonical,enabled);
+    }
     std::string setAutostart(bool enabled){
         OperationLock lock(l.settingsRoot);clear();
         need(verifiedStoreKit(l)==kit,"PM036","Installed store changed");
@@ -106,18 +116,20 @@ public:
             need(existing.find("NBTPM-STORE-AUTOSTART-1\n"+fp+"\n"+sha(folder+"/libNpmManager.so")+"\n"+shaBytes(canonical)+"\n")==0 && read(file,4096).find("<autoStart>yes</autoStart>")!=std::string::npos,"PM036","Existing autostart permission differs; disable it first");
             return "already_enabled";
         }
-        if(!enabled && !exists(grant) && read(file,4096)==canonical)return "already_disabled";
+        bool keepAgent=exists(l.root+"/fs/sda1/opt/nbtpm-bt/autostart") && kit==storeKitDigest;
+        if(!enabled && !exists(grant) && (read(file,4096)!=canonical)==keepAgent)return "already_disabled";
         begin(enabled?"enable":"disable");writeNew(journal+"/previous-manifest",read(file,4096));
         if(enabled){
             writeNew(grant,"NBTPM-STORE-AUTOSTART-1\n"+fp+"\n"+sha(folder+"/libNpmManager.so")+"\n"+shaBytes(canonical)+"\n"+operation+"\n");sync();
             manifest(canonical,true);
-        }else{manifest(canonical,false);retire("store-autostart");retire("store-autostart-attempt");}
+        }else{manifest(canonical,keepAgent);retire("store-autostart");retire("store-autostart-attempt");}
         finish(enabled?"enable":"disable");return "complete";
     }
     uint64_t checkRemoval()const{
         clear(true);need(pid && inactive,"PM036","HMI identity required for removal");
         need(verifiedStoreKit(l)==kit,"PM036","Installed store changed");
         std::string manifest=read(folder+"/NpmManager.manifest",4096);
+        need(!exists(l.root+"/fs/sda1/opt/nbtpm-bt/autostart"),"PM036","Disable agent autostart before removing its HMI startup entry.");
         need(manifest==canonicalStoreManifest(manifest) && !exists(state("store-autostart")),"PM036","Disable store autostart before removing the store");
         std::vector<std::string> expected;for(unsigned i=0;i<5;++i)expected.push_back(storeNames[i]);std::sort(expected.begin(),expected.end());
         need(entries(folder)==expected,"PM036","Unexpected files in the store folder");
@@ -167,7 +179,7 @@ inline std::string readStoreAutostart(const Layout& l){
         std::string canonical=canonicalStoreManifest(manifest);
         std::string grant=l.settingsRoot.file("store-autostart");
         if(!exists(l.settingsRoot.file("volume-uncertain"))){
-            if(manifest==canonical && !exists(grant))status="off";
+            if(!exists(grant) && (manifest==canonical || exists(l.root+"/fs/sda1/opt/nbtpm-bt/autostart")))status="off";
             if(manifest!=canonical && exists(grant)){
                 const char* const* files=storeHashesForKit(kit);
                 std::string prefix="NBTPM-STORE-AUTOSTART-1\n"+storeJournalIdentity(l)+"\n"+files[0]+"\n"+files[1]+"\n";
@@ -202,7 +214,7 @@ inline std::string confirmedStoreLifecycle(const Layout& l,const std::string& op
         if(action=="enable"){
             std::string expected="NBTPM-STORE-AUTOSTART-1\n"+storeJournalIdentity(l)+"\n"+sha(l.plugins+"/NpmManager/libNpmManager.so")+"\n"+shaBytes(canonical)+"\n"+operation+"\n";
             need(privateStoreText(grant)==expected && manifest!=canonical,"PM036","Store autostart is not enabled by this operation");
-        }else need(manifest==canonical && !exists(grant),"PM036","Store autostart is still configured");
+        }else need((manifest==canonical || exists(l.root+"/fs/sda1/opt/nbtpm-bt/autostart")) && !exists(grant),"PM036","Store autostart is still configured");
     }
     return kit;
 }

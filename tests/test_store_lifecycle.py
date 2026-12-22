@@ -36,6 +36,7 @@ int main(int argc,char** argv){
    npm::StoreInstall task(layout,std::string(32,'a'),123,&inactive);task.begin();task.beforeUnload();task.afterUnload();task.handoff();return 0;
   }
   npm::StoreLifecycle task(layout,argv[3],123,&inactive);
+  if(mode=="agent-on"||mode=="agent-off"){task.agentEntry(mode=="agent-on");return 0;}
   if(mode=="check-removal"){task.checkRemoval();return 0;}
   if(mode=="remove"||mode=="mapped")task.remove();else std::cout<<task.setAutostart(mode=="enable")<<"\n";
   return 0;
@@ -77,6 +78,32 @@ class StoreLifecycleTests(unittest.TestCase):
         result = subprocess.run([str(self.binary), str(root), action, operation], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
         return operation, result.stdout
+
+    def test_independent_store_and_agent(self):
+        root = self.fixture()
+        marker = root/'fs/sda1/opt/nbtpm-bt/autostart'
+        marker.parent.mkdir(parents=True,exist_ok=True)
+        manifest = root/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest'
+        def verify(store,agent):
+            self.assertEqual(self.invoke(root,'autostart-status')[1].splitlines()[2],'on' if store else 'off')
+            self.assertEqual(marker.exists(),agent)
+            self.assertEqual(b'<autoStart>yes</autoStart>' in manifest.read_bytes(),store or agent)
+        verify(False,False)
+        self.invoke(root,'agent-on')
+        marker.touch()
+        verify(False,True)
+        self.invoke(root,'enable')
+        verify(True,True)
+        self.invoke(root,'agent-off')
+        marker.unlink()
+        verify(True,False)
+        self.invoke(root,'agent-on')
+        marker.touch()
+        self.invoke(root,'disable')
+        verify(False,True)
+        self.invoke(root,'agent-off')
+        marker.unlink()
+        verify(False,False)
 
     def test_explicit_enable_disable_and_repeated_setting(self):
         root = self.fixture()
@@ -146,6 +173,17 @@ class StoreLifecycleTests(unittest.TestCase):
         self.invoke(root,'remove')
         self.assertFalse(manifest.parent.exists())
         self.assertFalse((root/'fs/sda0/opt/nbtpm').exists())
+
+    def test_agent_entry_survives_store_upgrade(self):
+        root = self.fixture(False)
+        marker=root/'fs/sda1/opt/nbtpm-bt/autostart'
+        marker.parent.mkdir(parents=True,exist_ok=True)
+        marker.touch()
+        self.invoke(root,'reinstall')
+        manifest=root/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest'
+        self.assertIn(b'<autoStart>yes</autoStart>', manifest.read_bytes())
+        self.assertEqual(self.invoke(root,'autostart-status')[1].splitlines()[2],'off')
+        self.assertTrue(marker.exists())
 
     def test_upgrade_archives_old_autostart_pair_and_can_enable_current_store(self):
         path=ROOT/'build/ui-preview/recent-manager.zip'

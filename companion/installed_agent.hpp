@@ -162,13 +162,18 @@ struct AgentUpdate {
 };
 inline void setAgentAutostart(const npm::Layout& l,bool on){
     AgentConfig c=installedAgent(l);std::string file=agentHome(l)+"/autostart";
-    if(on){
-        // The store is the existing boot entry; no stock startup scripts are changed.
+    bool wasOn=agentAutostart(l,c);
+    if(!on && !wasOn)return;
+    const bool installed=npm::exists(l.plugins+"/NpmManager/NpmManager.manifest");
+    if(on)npm::need(installed,"BT011","Install Store for the HMI startup entry first.");
+    if(installed){
         unsigned char random[16];npm::need(RAND_bytes(random,sizeof(random))==1,"BT011","Cannot create operation identity");
         char op[33];for(unsigned i=0;i<16;++i)sprintf(op+2*i,"%02x",random[i]);
-        npm::StoreLifecycle store(l,op,0,0);store.setAutostart(true);
-        if(!agentAutostart(l,c))npm::writeNew(file,"NBTPM-BT-AUTOSTART-1\n"+c.session+"\n"+c.digest+"\n");
-    }else if(npm::exists(file)){agentAutostart(l,c);npm::need(unlink(file.c_str())==0,"BT011","Cannot disable agent autostart");}
+        npm::StoreLifecycle store(l,op,0,0);
+        store.agentEntry(on);
+    }
+    if(on && !wasOn)npm::writeNew(file,"NBTPM-BT-AUTOSTART-1\n"+c.session+"\n"+c.digest+"\n");
+    if(!on)npm::need(unlink(file.c_str())==0,"BT011","Cannot disable agent autostart");
 }
 inline void removeAgentAt(const std::string& home){
     agentAt(home);

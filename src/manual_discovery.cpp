@@ -746,7 +746,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if(!strcmp(argv[1],"recover-store-preparation")){
-            npm::StoreInstall recovered(npm::Layout(),argv[2],unsigned(selectedPid),inactiveStore,0,true);
+            npm::StoreInstall recovered(npm::Layout(),argv[2],unsigned(selectedPid),inactiveStore,hotStoreCheck,true);
             printf("NBTPM-STORE-PREPARATION-RECOVERED-1\n%s\n",argv[2]);return 0;
         }
         if(sessionStartMode)sessionTrial=new npm::StoreSessionStart(npm::Layout(),argv[2],unsigned(selectedPid),inactiveStore);

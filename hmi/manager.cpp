@@ -282,7 +282,6 @@ catch(...){callbackFailed();return false;}
 bool init(bmw::PluginApp* self) try {
     polling = false;
     if (failed || !self->onInit()) { failed = true; return false; }
-    npmagent::startWithStore();
     void** base = reinterpret_cast<void**>(dlsym(RTLD_DEFAULT, "_ZTVN3bmw8RunnableE"));
     if (!base) { failed = true; listMessage(text::HmiUnavailable,"PM002"); return false; }
     bmw::ActionDelegate enableAction;enableAction.object=self;enableAction.stub=&toggleEnabled;self->addHandler(130,enableAction);
@@ -307,7 +306,23 @@ bmw::PluginApp* create(bmw::IDispatcher& d, const char* name, const bmw::Bundle&
     try {
     if (app || failed) return NULL;
     // Must precede the BMW constructor and every vtable read/write.
+    // A boot with only the agent enabled must not construct the Store UI.
+    // An explicit Store launch still consumes the regular one-shot arm.
+    try {
+        const npm::Layout layout;
+        if(!npm::exists(layout.settingsRoot.file("store-autostart")) &&
+           !npm::exists(layout.settingsRoot.file("hmi-arm")) &&
+           npm::exists(layout.root+"/fs/sda1/opt/nbtpm-bt/autostart")){
+            if(!npm::exists(layout.settingsRoot.file("volume-uncertain")) &&
+               !npm::exists(layout.settingsRoot.file("hmi-disabled")) &&
+               npmApprovedHmiProfile(npm::storeJournalIdentity(layout)) &&
+               npm::read(layout.plugins+"/NpmManager/NpmManager.manifest",4096).find("<autoStart>yes</autoStart>")!=std::string::npos)
+                npmagent::startWithStore();
+            return NULL;
+        }
+    }catch(...){return NULL;}
     if (!npmguard::allowed()) return NULL;
+    npmagent::startWithStore();
     const char* required[] = { "_ZTVN3bmw8RunnableE", "_ZN3bmw9PluginApp11updateModelEjPKc",
         "_ZN3bmw9PluginApp6onInitEv", "_ZN3bmw9PluginApp12triggerEventEj", "_ZN3bmw9PluginApp10onFinalizeEv",
         "_ZN3bmw9PluginApp11updateModelEjb", "_ZN3bmw9PluginApp11updateModelEjRKNS_7ImageIDE",

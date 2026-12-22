@@ -43,6 +43,12 @@ int main(){
         assert(state.observeNodes(nodes,now+5000));
         assert(!state.waitingForNode() && !state.takeCandidate(result));
     }
+    const char* mac="AA:BB:CC:DD:EE:FF";
+    const uint8_t listed[]={0,0,0,0,18,0,0,0,'A','A',':','B','B',':','C','C',':','D','D',':','E','E',':','F','F',0,0,0,
+        1,0,0,0,14,0,0,0,'N','b','t','S','t','o','r','e','D','e','b','u','g',0};
+    assert(advertisedStore(listed,sizeof(listed),mac)=="NbtStoreDebug");
+    assert(advertisedStore(listed,sizeof(listed)-1,mac).empty());
+    assert(advertisedStore(listed,sizeof(listed),"11:22:33:44:55:66").empty());
     GapWake wake;assert(wake.writer()>=0);
     wake.notify();long long start=millis();wake.wait(-1);assert(millis()-start<1000);
     pthread_t thread;assert(!pthread_create(&thread,0,notify,&wake));
@@ -56,7 +62,8 @@ class GapLongIdleTest(unittest.TestCase):
         gap=(ROOT/'companion/gap_service.cpp').read_text()
         agent=(ROOT/'companion/agent.cpp').read_text()
         self.assertNotIn("nextPresencePoll",gap)
-        self.assertNotIn("kInfDeviceListChanged",gap)
+        self.assertIn("kInfDeviceListChanged",gap)
+        self.assertIn("advertisedStore(payload,len,dialAddress)",gap)
         self.assertNotIn("phones.front()",gap)
         self.assertNotIn("bt-presence-",agent)
         self.assertIn("gap.waitForWork(persistent?-1:",agent)

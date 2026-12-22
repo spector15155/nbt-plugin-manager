@@ -72,7 +72,7 @@ std::string agentInformation(const npm::Layout& layout,const npmcompanion::Agent
         std::string manifest=npm::read(npm::fixedStorePath(layout,1),4096);
         bool flag=manifest.find("<autoStart>yes</autoStart>")!=std::string::npos;
         std::string path=layout.settingsRoot.file("store-autostart");
-        if(!flag && !npm::exists(path))storeAuto="off";
+        if(!npm::exists(path) && (!flag || npmcompanion::agentAutostart(layout,c)))storeAuto="off";
         if(flag && npm::exists(path)){
             const char* const* files=npm::storeHashesForKit(storeKit);
             std::string key="NBTPM-STORE-AUTOSTART-1\n"+npm::storeJournalIdentity(layout)+"\n"+files[0]+"\n"+files[1]+"\n";
