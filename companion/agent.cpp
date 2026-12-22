@@ -426,7 +426,8 @@ int updateInstalled(const npm::Layout& l,const std::string& binary,const npmcomp
         if(npm::exists(swap.stage))npmcompanion::removeAgentAt(swap.stage);
     }
     npmcompanion::AgentConfig old=npmcompanion::installedAgent(l);
-    npm::need(old.pin==request.pin && old.firmware==request.firmware,"BT011","Installed agent belongs to a different phone or firmware");
+    npm::need(old.pin==request.pin,"BT011","Owner key differs. Restore the original phone key before updating.");
+    npm::need(old.firmware==request.firmware,"BT011","HU firmware changed since agent installation.");
     const bool reinstall=old.digest==request.digest;
     npmcompanion::AgentConfig next=swap.prepare(binary,request);
     try{
@@ -439,13 +440,13 @@ int updateInstalled(const npm::Layout& l,const std::string& binary,const npmcomp
         std::ostringstream head;head<<"NBTPM-BT-LEASE-1\n"<<next.session<<"\n"<<child<<"\n0\n";
         bool ready=false;
         while(npmcompanion::nowMs()<until){
-            if(npmcompanion::agentLockPid(l)==unsigned(child)){
-                try{
-                    std::string raw=ramRead(prefix+"-status",512);
-                    ready=raw.find(head.str()+"waiting\n")==0 || raw.find(head.str()+"connected\n")==0;
-                }catch(const std::exception&){}
-            }
-            if(ready)break;
+            std::string raw;
+            try{raw=ramRead(prefix+"-status",512);}catch(const std::exception&){}
+            const std::string failed=head.str()+"failed\n";
+            if(raw.find(failed)==0)
+                throw npm::Error("BT011","New agent failed: "+raw.substr(failed.size(),300));
+            if((raw.find(head.str()+"waiting\n")==0 || raw.find(head.str()+"connected\n")==0) &&
+               npmcompanion::agentLockPid(l)==unsigned(child)){ready=true;break;}
             usleep(150000);
         }
         npm::need(ready,"BT011","New agent did not register its Bluetooth service");
