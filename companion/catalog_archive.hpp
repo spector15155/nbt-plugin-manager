@@ -129,6 +129,7 @@ inline CatalogArchiveResult validateCatalogArchive(const std::string& archivePat
         npm::need(identity[0] == "aa-tile" && identity[2] == "program", "BT011", "aa-tile release must be the aa-tile program package");
         result.adapter = CatalogAaTileProgram; result.packageId = "aa-tile"; expected.push_back("aa-tile");
     }
+    if (releaseId == "aa" && lines.size() == expected.size() + 5) expected.push_back("kombi-player");
     npm::need(lines.size() == expected.size() + 4, "BT011", "Package file record count is not exact");
     std::vector<CatalogFileRecord> records;
     unsigned long expanded = 0;
@@ -148,11 +149,11 @@ inline CatalogArchiveResult validateCatalogArchive(const std::string& archivePat
         const CatalogFileRecord& record = records[i];
         const ZipEntry& entry = zip.entry(record.name);
         npm::need(entry.size == record.size, "BT011", "Catalog member size differs: " + record.name);
-        unsigned prefixBytes = (record.name == "nbt-aad" || record.name == "aa-tile" || record.name == "libNbtAad.so") ? 52 :
+        unsigned prefixBytes = (record.name == "nbt-aad" || record.name == "kombi-player" || record.name == "aa-tile" || record.name == "libNbtAad.so") ? 52 :
             (record.name == "NbtAad.manifest" ? 1024 * 1024 : 0);
         CatalogMemberSink sink(prefixBytes); zip.stream(entry, sink);
         npm::need(sink.total == record.size && sink.finish() == record.digest, "BT011", "Catalog member SHA-256 differs: " + record.name);
-        if (record.name == "nbt-aad" || record.name == "aa-tile")
+        if (record.name == "nbt-aad" || record.name == "kombi-player" || record.name == "aa-tile")
             npm::need(elfArm32((const unsigned char*)sink.prefix.data(), sink.prefix.size(), 2), "BT011", "Program must be ARM ELF32 little-endian executable");
         else if (record.name == "libNbtAad.so")
             npm::need(elfArm32((const unsigned char*)sink.prefix.data(), sink.prefix.size(), 3), "BT011", "Plugin library must be ARM ELF32 little-endian shared object");

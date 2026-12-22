@@ -65,21 +65,6 @@ void publish(const std::string& session,unsigned ttl,const std::string& phase,co
     std::ostringstream out;out<<"NBTPM-BT-LEASE-1\n"<<session<<"\n"<<getpid()<<"\n"<<ttl<<"\n"<<phase<<"\n"<<message.substr(0,256)<<"\n";
     ramText(prefix+"-status",out.str(),replace);
 }
-bool storeAutostartObserved(const npm::Layout& layout){
-    std::string boot=ramRead(layout.root+"/dev/shmem/nbtpm-store-boot",128);
-    const std::string lead="NBTPM-STORE-BOOT-1\n";
-    if(boot.size()!=lead.size()+33 || boot.compare(0,lead.size(),lead)!=0 || boot[boot.size()-1]!='\n')return false;
-    std::string token=boot.substr(lead.size(),32);
-    if(!npmcompanion::operationId(token))return false;
-    std::string grant=npm::privateStoreText(layout.settingsRoot.file("store-autostart"));
-    std::string attempt=npm::privateStoreText(layout.settingsRoot.file("store-autostart-attempt"));
-    std::vector<unsigned> hmi=npmcompanion::processes("HmiMain3D");
-    if(hmi.size()!=1)return false;
-    npm::QnxProcess process(hmi[0]);npm::modules::Identity id=process.identity();
-    std::ostringstream expected;
-    expected<<"NBTPM-STORE-AUTOSTART-ATTEMPT-1\n"<<npm::shaBytes(grant)<<"\n"<<token<<"\n"<<id.pid<<"\n"<<id.started<<"\n";
-    return id.pid==hmi[0] && id.started && attempt==expected.str();
-}
 std::string agentInformation(const npm::Layout& layout,const npmcompanion::AgentConfig& c,bool serving=false){
     std::string storeKit, storeAuto="unknown";
     try{
@@ -94,9 +79,6 @@ std::string agentInformation(const npm::Layout& layout,const npmcompanion::Agent
             if(npm::privateStoreText(path).compare(0,key.size(),key)==0)storeAuto="on";
         }
     }catch(const std::exception&){}
-    std::string bootFile=layout.root+"/dev/shmem/nbtpm-bt-"+c.session+"-boot-ready";
-    bool bootReady=false;
-    try{bootReady=ramRead(bootFile,128)==c.digest+"\n";}catch(const std::exception&){}
     std::ostringstream out;
     std::string manager="unknown",ssh="unknown";
     if(storeKit.empty()){
@@ -121,30 +103,8 @@ std::string agentInformation(const npm::Layout& layout,const npmcompanion::Agent
         }
     }catch(const std::exception&){}
     out<<"NBTPM-HU-OVERVIEW-2\n"<<storeKit<<"\n"<<storeAuto<<"\n"<<npmcompanion::kInstalledAgentVersion<<"\n"
-       <<(npmcompanion::agentAutostart(layout,c)?"on":"off")<<"\n"<<(bootReady?"observed":"unconfirmed")<<"\n"<<pid<<"\n"<<manager<<"\n"<<ssh<<"\nEND-NBTPM-HU-OVERVIEW\n";
+       <<(npmcompanion::agentAutostart(layout,c)?"on":"off")<<"\n"<<"unconfirmed"<<"\n"<<pid<<"\n"<<manager<<"\n"<<ssh<<"\nEND-NBTPM-HU-OVERVIEW\n";
     return out.str();
-}
-std::string startupInformation(const npm::Layout& layout,const npmcompanion::AgentConfig& c){
-    const std::string boot=npm::storeBootSession(layout);
-    std::string manager="unknown";
-    try{
-        if(!storeAutostartObserved(layout))manager="unconfirmed";
-        else{
-            manager="attempted";
-            const std::vector<unsigned> hmi=npmcompanion::processes("HmiMain3D");
-            if(hmi.size()==1){
-                struct stat library=npm::regular(npm::fixedStorePath(layout,0),2*1024*1024);
-                npm::QnxProcess process(hmi[0]);
-                npm::modules::Observation observed=npm::modules::inspect(process,hmi[0],library.st_dev,library.st_ino);
-                if(strcmp(npm::modules::presence(observed),"present")==0 && storeAutostartObserved(layout))manager="loaded";
-            }
-        }
-    }catch(const std::exception&){}
-    bool registered=false;
-    try{registered=ramRead(layout.root+"/dev/shmem/nbtpm-bt-"+c.session+"-boot-ready",128)==c.digest+"\n";}
-    catch(const std::exception&){}
-    return "NBTPM-HU-STARTUP-1\n"+npm::shaBytes(c.session+"\n"+c.pin)+"\n"+boot+"\n"+manager+"\n"+
-           (registered?"registered":"unconfirmed")+"\nEND-NBTPM-HU-STARTUP\n";
 }
 class Backend:public npmcompanion::Runtime {
     npm::Layout layout;std::string fp;uint64_t expires;bool persistent;
@@ -266,7 +226,6 @@ public:
         if(action=="enable" || action=="disable")npmcompanion::setAgentAutostart(layout,action=="enable");
         npmcompanion::AgentConfig c=npmcompanion::installedAgent(layout);state.installed=true;state.autostart=npmcompanion::agentAutostart(layout,c);
         if(action=="details"){state.message=agentInformation(layout,c,true);return state;}
-        if(action=="startup"){state.message=startupInformation(layout,c);return state;}
         state.message=state.autostart?"Agent autostart enabled with the store. Store autostart must stay enabled.":"Agent autostart disabled. The current agent keeps running until stopped or the HU shuts down.";return state;
     }
 };
@@ -331,7 +290,7 @@ bool readKnock(int fd){
     return received==length;
 }
 
-int serve(const std::string& session,const std::string& pin,unsigned ttl,bool persistent=false,bool fromBoot=false){
+int serve(const std::string& session,const std::string& pin,unsigned ttl,bool persistent=false){
     npm::Layout layout;std::string fp=npm::deviceFingerprint(layout);npm::need(npmApprovedHmiProfile(fp),"BT010","Incompatible HMI layout");
     npm::requireTransportLibrary("/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8","BT010");
     std::string client,certificate,key,error;
@@ -355,14 +314,6 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
     }
     const bool outboundOnly=persistent && gap.state()==npm_companion::DialReady;
     npm::need((gap.registered() || outboundOnly) && !stopped,"BT010","Bluetooth registration and outbound readiness unconfirmed");
-    if(fromBoot){
-        try{
-            if(storeAutostartObserved(layout)){
-                std::string marker=prefix+"-boot-ready";
-                ramText(marker,npmcompanion::installedAgent(layout).digest+"\n",npm::exists(marker));
-            }
-        }catch(const std::exception& error){fprintf(stderr,"Boot observation unavailable: %.240s\n",error.what());}
-    }
     publish(session,ttl,"waiting",outboundOnly?"Outbound RFCOMM ready; waiting for the paired phone":"Waiting for the enrolled phone to signal readiness",persistent && npm::exists(prefix+"-status"));
     Backend runtime(fp,expires,persistent);npmcompanion::Inbox inbox(layout,session);npm_companion::Candidate candidate;
     unsigned connections=0;
@@ -534,9 +485,8 @@ int main(int argc,char** argv){
             npm::need(npmApprovedHmiProfile(c.firmware),"BT011","Incompatible HMI layout");prefix="/dev/shmem/nbtpm-bt-"+c.session;
             if(!strcmp(argv[1],"control")){
                 npm::need(argc==3,"BT011","Agent action required");std::string action=argv[2];
-                npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove" || action=="details" || action=="startup","BT011","Unknown agent action");
+                npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove" || action=="details","BT011","Unknown agent action");
                 if(action=="details"){printf("%s",agentInformation(l,c).c_str());return 0;}
-                if(action=="startup"){printf("%s",startupInformation(l,c).c_str());return 0;}
                 if(action=="enable" || action=="disable")npmcompanion::setAgentAutostart(l,action=="enable");
                 if(action=="remove"){
                     npmcompanion::setAgentAutostart(l,false);
@@ -563,7 +513,7 @@ int main(int argc,char** argv){
             npmcompanion::LeaseLock lease(l.settingsRoot);
             signal(SIGTERM,stopSignal);signal(SIGINT,stopSignal);signal(SIGPIPE,SIG_IGN);setvbuf(stdout,0,_IONBF,0);
             if(!strcmp(argv[2],"15"))for(unsigned i=0;i<150 && !stopped;++i)usleep(100000);
-            result=stopped?0:serve(c.session,c.pin,0,true,!strcmp(argv[2],"15"));
+            result=stopped?0:serve(c.session,c.pin,0,true);
             }
             if(pendingBinary.empty())return result;
             try{

@@ -91,7 +91,7 @@ public:
                 }
                 in.end();
                 npm::need(owner || action=="status" || action=="details","BT014","Installing phone required");
-                npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove" || action=="details" || action=="startup","BT001","Unknown agent action");AgentState state=runtime.manageAgent(action);out.number(state.installed?1:0);out.number(state.autostart?1:0);out.text(state.message);break;}
+                npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove" || action=="details","BT001","Unknown agent action");AgentState state=runtime.manageAgent(action);out.number(state.installed?1:0);out.number(state.autostart?1:0);out.text(state.message);break;}
             default:throw npm::Error("BT007","Management adapter unavailable for this operation");
             }
             return response(frame,out.data);
