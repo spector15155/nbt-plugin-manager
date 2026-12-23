@@ -565,6 +565,17 @@ void GapService::waitForWork(int maxMs) const {
     impl_->wake.wait(delay);
 }
 
+void GapService::resumePeer(const std::string& peer) {
+    std::string address=colonAddress(peer);
+    if(address.empty())return;
+    pthread_mutex_lock(&impl_->mutex);
+    impl_->returnPeer=address;
+    impl_->retryAt=monotonicMs()+4000;
+    impl_->retryUntil=impl_->retryAt+300000;
+    pthread_mutex_unlock(&impl_->mutex);
+    impl_->wake.notify();
+}
+
 void GapService::releaseCarLink(bool authenticated) {
     pthread_mutex_lock(&impl_->mutex);
 

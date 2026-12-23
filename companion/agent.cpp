@@ -380,7 +380,7 @@ bool readKnock(int fd){
     return received==length;
 }
 
-int serve(const std::string& session,const std::string& pin,unsigned ttl,bool persistent=false){
+int serve(const std::string& session,const std::string& pin,unsigned ttl,bool persistent=false,const std::string& previousPeer=""){
     npm::Layout layout;std::string fp=npm::deviceFingerprint(layout);npm::need(npmApprovedHmiProfile(fp),"BT010","Incompatible HMI layout");
     npm::requireTransportLibrary("/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8","BT010");
     std::string client,certificate,key,error;
@@ -405,6 +405,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
     const bool outboundOnly=persistent && gap.state()==npm_companion::DialReady;
     npm::need((gap.registered() || outboundOnly) && !stopped,"BT010","Bluetooth registration and outbound readiness unconfirmed");
     publish(session,ttl,"waiting",outboundOnly?"Outbound RFCOMM ready; waiting for the paired phone":"Waiting for the enrolled phone to signal readiness",persistent && npm::exists(prefix+"-status"));
+    if(outboundOnly && !previousPeer.empty())gap.resumePeer(previousPeer);
     Backend runtime(fp,expires,persistent);npmcompanion::Inbox inbox(layout,session);npm_companion::Candidate candidate;
     unsigned connections=0;
     while(!stopped && npmcompanion::nowMs()<expires && (persistent || connections<8)){
@@ -465,6 +466,10 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
                 if(!writeExact(stream,npmcompanion::encode(protocol.dispatch(frame)))){
                     fprintf(stderr,"Bluetooth reply failed: frame=%u bytes=%u %.200s\n",frames,length,stream.LastError().c_str());break;
                 }
+                if(protocol.disconnectRequested()){
+                    fprintf(stderr,"Phone ended the Bluetooth session after %u frames\n",frames);
+                    break;
+                }
             }
         }else if(connections<=8)fprintf(stderr,"companion TLS refused: %.300s\n",stream.LastError().c_str());
         }catch(...){stream.Close();close(fd);throw;}
@@ -473,6 +478,23 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         // Close once, then let releaseCarLink reset this connection.
         if(close(fd)<0)fprintf(stderr,"Bluetooth channel close failed (errno=%d); releasing link\n",errno);
         if((!authenticated && !persistent) || stopped || npmcompanion::nowMs()>=expires)break;
+      }
+      if(reconnect && !stopped && pendingBinary.empty()){
+          // CDSIConnection::start has no shutdown API. Replace the installed
+          // process image after an authenticated outbound session, keeping
+          // its PID and stdio but dropping stale DSI descriptors and threads.
+          const std::string exe=npmcompanion::agentHome(layout)+"/agent";
+          const std::string peer=candidate.address;
+          if(!peer.empty() && npmcompanion::installedAgent(layout).session==session){
+              fprintf(stderr,"Reopening outbound Bluetooth service after session close\n");
+              const long limit=sysconf(_SC_OPEN_MAX);
+              for(int i=3;i<(limit>0 && limit<65536?limit:65536);++i){
+                  int flags=fcntl(i,F_GETFD);
+                  if(flags>=0)fcntl(i,F_SETFD,flags|FD_CLOEXEC);
+              }
+              if(!stopped)execl(exe.c_str(),exe.c_str(),"serve-installed","0",peer.c_str(),(char*)0);
+              fprintf(stderr,"Cannot reopen Bluetooth service: %d\n",errno);
+          }
       }
       gap.releaseCarLink(reconnect);
       publish(session,persistent?0:unsigned((expires-npmcompanion::nowMs())/1000),"waiting","Car link closed; waiting for another readiness signal",true);
@@ -607,7 +629,7 @@ int main(int argc,char** argv){
                 return launchInstalled(c,0);
             }
             if(!strcmp(argv[1],"start-installed")){npm::need(argc==2,"BT011","Unexpected start parameters");npmcompanion::clearAgentStop(l);return launchInstalled(c,0);}
-            npm::need(argc==3 && (!strcmp(argv[2],"0") || !strcmp(argv[2],"15")),"BT011","Invalid startup delay");
+            npm::need((argc==3 || (argc==4 && strlen(argv[3])==17 && !strcmp(argv[2],"0"))) && (!strcmp(argv[2],"0") || !strcmp(argv[2],"15")),"BT011","Invalid startup delay");
             int result=0;
             {
             npmcompanion::LeaseLock lease(l.settingsRoot);
@@ -617,8 +639,9 @@ int main(int argc,char** argv){
                 try{npmcompanion::setAgentAutostart(l,true);}
                 catch(const std::exception& e){fprintf(stderr,"Startup migration deferred: %s\n",e.what());}
             }
-            if(!stopped)scheduleTile(l);
-            result=stopped?0:serve(c.session,c.pin,0,true);
+            if(argc==4)usleep(700000);
+            if(!stopped && argc==3)scheduleTile(l);
+            result=stopped?0:serve(c.session,c.pin,0,true,argc==4?argv[3]:"");
             }
             if(pendingBinary.empty())return result;
             try{

@@ -20,12 +20,13 @@ public:
     virtual AgentState manageAgent(const std::string&){throw npm::Error("BT007","Installed agent management unavailable");}
 };
 class Session {
-    std::string session;Inbox& inbox;Runtime& runtime;uint32_t previousRequest;bool owner;
+    std::string session;Inbox& inbox;Runtime& runtime;uint32_t previousRequest;bool owner,ending;
     OfferData offer(Reader& in) const{OfferData o;o.operation=in.text(32);o.digest=in.text(64);o.size=in.number();o.kind=in.text(8);o.app=in.text(64);o.version=in.text(40);o.encode();
         npm::need(owner || o.kind=="store","BT014","Only the installing phone can transfer other packages");
         return o;}
 public:
-    Session(const std::string& identity,Inbox& store,Runtime& operations,bool installingPhone):session(identity),inbox(store),runtime(operations),previousRequest(0),owner(installingPhone){npm::need(operationId(identity),"BT001","Invalid session identity");}
+    Session(const std::string& identity,Inbox& store,Runtime& operations,bool installingPhone):session(identity),inbox(store),runtime(operations),previousRequest(0),owner(installingPhone),ending(false){npm::need(operationId(identity),"BT001","Invalid session identity");}
+    bool disconnectRequested()const{return ending;}
     Frame dispatch(const Frame& frame){
         npm::need(frame.flags==0 && frame.id>previousRequest && frame.type>=Status && frame.type<=Ping,"BT001","Unexpected or replayed request");previousRequest=frame.id;
         Writer out;out.number(0);out.text(frame.type==Status?(owner?"OK PING":"OK STORE PING"):"OK");
@@ -39,7 +40,10 @@ public:
                 }
             }
             switch(frame.type){
-            case Ping:in.end();break;
+            case Ping:
+                if(frame.data.empty()){in.end();break;}
+                npm::need(in.text(16)=="disconnect","BT001","Invalid session command");
+                in.end();ending=true;break;
             case Status:{
                 in.end();RuntimeStatus value=runtime.status();npm::need(npm::hex(value.firmware) && (value.storeDigest.empty() || npm::hex(value.storeDigest)) && value.mapping<=2,"BT001","Invalid runtime status");
                 out.text(session);out.text(value.firmware);out.number(value.seconds);out.text(value.storeDigest);out.number(value.hmiPid);out.number(value.mapping);out.number(value.mutations?1:0);break;
