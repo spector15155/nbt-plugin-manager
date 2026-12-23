@@ -583,14 +583,15 @@ void GapService::releaseCarLink(bool authenticated) {
     impl_->dialBusy = false;
     impl_->dialPhase = Impl::DialIdle;
     impl_->knockUntil = 0;
-    // Outbound-only radios cannot receive a serial knock. Recheck the
-    // last authenticated phone for a bounded window after channel teardown.
+    // Registration alone does not guarantee delivery of a serial knock.
+    // Recheck the authenticated peer even when registration succeeded.
     // Failed opens/handshakes must never arm another dial.
-    if(authenticated && impl_->state.state()==DialReady && !impl_->dialAddress.empty()){
+    if(authenticated && (impl_->registered || impl_->state.state()==DialReady) && !impl_->dialAddress.empty()){
         const uint64_t now=monotonicMs();
         impl_->dialNotBefore=std::max(now+1500,impl_->nextDial);
         impl_->knockUntil=impl_->dialNotBefore+kKnockWindowMs;
         impl_->dialPhase=Impl::DialDevices;
+        impl_->dialService=kStoreServiceName;
         impl_->singleTargetOnly=false;
         impl_->returnPeer=impl_->dialAddress;
         impl_->retryUntil=now+300000;

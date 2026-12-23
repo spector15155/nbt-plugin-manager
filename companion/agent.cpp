@@ -405,7 +405,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
     const bool outboundOnly=persistent && gap.state()==npm_companion::DialReady;
     npm::need((gap.registered() || outboundOnly) && !stopped,"BT010","Bluetooth registration and outbound readiness unconfirmed");
     publish(session,ttl,"waiting",outboundOnly?"Outbound RFCOMM ready; waiting for the paired phone":"Waiting for the enrolled phone to signal readiness",persistent && npm::exists(prefix+"-status"));
-    if(outboundOnly && !previousPeer.empty())gap.resumePeer(previousPeer);
+    if(persistent && !previousPeer.empty())gap.resumePeer(previousPeer);
     Backend runtime(fp,expires,persistent);npmcompanion::Inbox inbox(layout,session);npm_companion::Candidate candidate;
     unsigned connections=0;
     while(!stopped && npmcompanion::nowMs()<expires && (persistent || connections<8)){
@@ -444,7 +444,9 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         const bool ready=!persistent || (!candidate.address.empty() && exchangeIdentity(fd,certificate,session,phoneCert,phonePin));
         const bool authenticated=ready && stream.OpenServerPem(fd,certificate,key,
             phonePin==pin?client:phoneCert,phonePin,15000);
-        reconnect=authenticated && outboundOnly;
+        // A registered service can still be unable to receive a phone knock.
+        // Both modes use the same car-opened channel for authenticated traffic.
+        reconnect=authenticated && persistent;
         try{if(authenticated){
             publish(session,ttl,"connected","Mutually authenticated phone connected",true);
             runtime.authenticatedPin=phonePin;
@@ -479,7 +481,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         if(close(fd)<0)fprintf(stderr,"Bluetooth channel close failed (errno=%d); releasing link\n",errno);
         if((!authenticated && !persistent) || stopped || npmcompanion::nowMs()>=expires)break;
       }
-      if(reconnect && !stopped && pendingBinary.empty()){
+      if(reconnect && outboundOnly && !stopped && pendingBinary.empty()){
           // CDSIConnection::start has no shutdown API. Replace the installed
           // process image after an authenticated outbound session, keeping
           // its PID and stdio but dropping stale DSI descriptors and threads.
@@ -497,7 +499,8 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
           }
       }
       gap.releaseCarLink(reconnect);
-      publish(session,persistent?0:unsigned((expires-npmcompanion::nowMs())/1000),"waiting","Car link closed; waiting for another readiness signal",true);
+      publish(session,persistent?0:unsigned((expires-npmcompanion::nowMs())/1000),"waiting",
+              reconnect?"Car link closed; rechecking the connected phone":"Car link closed; waiting for another readiness signal",true);
     }
     wakeFd=-1;gap.stop();publish(session,0,"stopped",persistent?"Installed agent stopped for this HU session":"Debug agent stopped; no autostart",true);return 0;
 }
