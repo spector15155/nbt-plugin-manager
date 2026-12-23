@@ -10,6 +10,7 @@
 #include <sys/wait.h>
 extern char** environ;
 #endif
+#include "agent_entry.hpp"
 namespace npm {
 inline std::string storeReceiptArtifacts(const Layout& l,const std::string& operation,const std::string& kit){
     need(operation.size()==32 && operation.find_first_not_of("0123456789abcdef")==std::string::npos && hex(kit),"PM036","Invalid receipt identity");
@@ -116,7 +117,7 @@ public:
             need(existing.find("NBTPM-STORE-AUTOSTART-1\n"+fp+"\n"+sha(folder+"/libNpmManager.so")+"\n"+shaBytes(canonical)+"\n")==0 && read(file,4096).find("<autoStart>yes</autoStart>")!=std::string::npos,"PM036","Existing autostart permission differs; disable it first");
             return "already_enabled";
         }
-        bool keepAgent=exists(l.root+"/fs/sda1/opt/nbtpm-bt/autostart") && kit==storeKitDigest;
+        bool keepAgent=sharedAgentEntry(l) && kit==storeKitDigest;
         if(!enabled && !exists(grant) && (read(file,4096)!=canonical)==keepAgent)return "already_disabled";
         begin(enabled?"enable":"disable");writeNew(journal+"/previous-manifest",read(file,4096));
         if(enabled){
@@ -129,12 +130,15 @@ public:
         clear(true);need(pid && inactive,"PM036","HMI identity required for removal");
         need(verifiedStoreKit(l)==kit,"PM036","Installed store changed");
         std::string manifest=read(folder+"/NpmManager.manifest",4096);
-        need(!exists(l.root+"/fs/sda1/opt/nbtpm-bt/autostart"),"PM036","Disable agent autostart before removing its HMI startup entry.");
-        need(manifest==canonicalStoreManifest(manifest) && !exists(state("store-autostart")),"PM036","Disable store autostart before removing the store");
+        need(!sharedAgentEntry(l),"PM036","Update the Bluetooth agent to separate its startup entry before removing Store.");
+        // The entire verified manifest is detached together with the library.
+        // Archive the Store grant with the transaction, never toggle it before removal.
+        if(exists(state("store-autostart")))privateStoreText(state("store-autostart"));
+        if(exists(state("store-autostart-attempt")))privateStoreText(state("store-autostart-attempt"));
         std::vector<std::string> expected;for(unsigned i=0;i<5;++i)expected.push_back(storeNames[i]);std::sort(expected.begin(),expected.end());
         need(entries(folder)==expected,"PM036","Unexpected files in the store folder");
         struct stat library=regular(folder+"/libNpmManager.so");uint64_t started=inactive(pid,0,library.st_dev,library.st_ino);
-        need(started,"PM036","Store must be unloaded before removal; disable autostart and restart HU normally first");
+        need(started,"PM036","Switch to a standard iDrive screen and try Remove again");
         return started;
     }
     void remove(){
@@ -179,7 +183,7 @@ inline std::string readStoreAutostart(const Layout& l){
         std::string canonical=canonicalStoreManifest(manifest);
         std::string grant=l.settingsRoot.file("store-autostart");
         if(!exists(l.settingsRoot.file("volume-uncertain"))){
-            if(!exists(grant) && (manifest==canonical || exists(l.root+"/fs/sda1/opt/nbtpm-bt/autostart")))status="off";
+            if(!exists(grant) && (manifest==canonical || sharedAgentEntry(l)))status="off";
             if(manifest!=canonical && exists(grant)){
                 const char* const* files=storeHashesForKit(kit);
                 std::string prefix="NBTPM-STORE-AUTOSTART-1\n"+storeJournalIdentity(l)+"\n"+files[0]+"\n"+files[1]+"\n";
@@ -214,7 +218,7 @@ inline std::string confirmedStoreLifecycle(const Layout& l,const std::string& op
         if(action=="enable"){
             std::string expected="NBTPM-STORE-AUTOSTART-1\n"+storeJournalIdentity(l)+"\n"+sha(l.plugins+"/NpmManager/libNpmManager.so")+"\n"+shaBytes(canonical)+"\n"+operation+"\n";
             need(privateStoreText(grant)==expected && manifest!=canonical,"PM036","Store autostart is not enabled by this operation");
-        }else need((manifest==canonical || exists(l.root+"/fs/sda1/opt/nbtpm-bt/autostart")) && !exists(grant),"PM036","Store autostart is still configured");
+        }else need((manifest==canonical || sharedAgentEntry(l)) && !exists(grant),"PM036","Store autostart is still configured");
     }
     return kit;
 }

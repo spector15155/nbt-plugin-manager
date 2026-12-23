@@ -132,17 +132,18 @@ class StoreLifecycleTests(unittest.TestCase):
         (settings/'store-autostart').write_text('invalid grant')
         self.assertEqual(self.invoke(root, 'autostart-status')[1].splitlines()[2], 'unknown')
 
-    def test_removal_check_is_read_only_and_blocks_enabled_autostart(self):
+    def test_removal_is_read_only_until_confirmed_and_archives_enabled_autostart(self):
         root = self.fixture()
         settings = root/'var/opt/nbtpm'
         before = sorted(settings.iterdir())
         self.invoke(root, 'check-removal')
         self.assertEqual(sorted(settings.iterdir()), before)
         self.invoke(root, 'enable')
-        self.invoke(root, 'check-removal', False)
-        self.invoke(root, 'remove', False)
-        self.invoke(root, 'disable')
         self.invoke(root, 'check-removal')
+        self.assertTrue((settings/'store-autostart').exists())
+        op,_=self.invoke(root,'remove')
+        self.assertTrue((settings/('store-lifecycle-'+op)/'store-autostart').exists())
+        self.assertFalse((settings/'store-autostart').exists())
 
     def test_receipt_checks_original_operation_and_current_state(self):
         root = self.fixture()
@@ -201,7 +202,9 @@ class StoreLifecycleTests(unittest.TestCase):
         history=settings/('store-install-'+hashlib.sha256(self.new['bootstrap.npm']).hexdigest()[:16])
         self.assertEqual((history/'previous-store-autostart').read_text(),grant)
         self.assertEqual((history/'previous-store-autostart-attempt').read_text(),attempt)
-        self.assertFalse((settings/'store-autostart').exists())
+        self.assertTrue((settings/'store-autostart').exists())
+        self.assertNotEqual((settings/'store-autostart').read_text(),grant)
+        self.assertEqual(self.invoke(root,'autostart-status')[1].splitlines()[2],'on')
         self.assertFalse((settings/'store-autostart-attempt').exists())
         self.invoke(root,'enable');self.invoke(root,'auto-first');self.invoke(root,'auto-next')
 

@@ -136,6 +136,19 @@ class UiCatalogTests(unittest.TestCase):
     self.assertIn('2 NpmDemo 1 0 0 unknown',self.collect())
     receipt.chmod(0o666)
     self.assertIn('0 NpmDemo 1 0 0 unknown',self.collect())
+ def test_program_registry_is_visible_but_not_an_hmi_control_target(self):
+    registry=self.settings/'nbtpkg-registry';registry.mkdir(mode=0o700)
+    folder=self.root/'fs/sda0/opt/aa';folder.mkdir()
+    program=folder/'aa-tile';program.write_bytes(b'fixture');program.chmod(0o755)
+    receipt=registry/hashlib.sha256(b'aa-tile').hexdigest()[:16]
+    receipt.write_text('\n'.join(['NBTPM-NBTPKG-1','aa-tile','5.0.0','a'*64,'b'*32,'\x24{app}/aa-tile','']))
+    receipt.chmod(0o600)
+    out=self.collect()
+    self.assertIn('1 aa-tile 2 2 2 5.0.0',out)
+    self.assertEqual(self.decode(out).stdout,'1')
+    self.assertNotEqual(self.decode(out.replace('1 aa-tile 2','1 aa-tile 1')).returncode,0)
+    program.unlink()
+    self.assertNotIn('aa-tile',self.collect())
  def test_missing_package_version_uses_manifest_not_ram_log(self):
     manifest=self.plugin('NbtAad')
     log=self.root/'dev/shmem/nbt-aad-app.log';log.parent.mkdir(parents=True)

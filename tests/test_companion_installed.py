@@ -5,6 +5,7 @@ import os, subprocess, tempfile, unittest
 ROOT=Path(__file__).resolve().parents[1]
 DRIVER=r'''
 #define NBTPM_HOST
+#define NBTPM_AGENT_BUILD_VERSION
 #include "companion/installed_agent.hpp"
 #include "companion/session.hpp"
 #include "companion/stock_ssh.hpp"
@@ -58,7 +59,12 @@ int main(int argc,char** argv){
  assert(differentPhone && npmcompanion::installedAgent(l).session==installed.session);
  npm::Layout reboot(argv[1]);assert(npmcompanion::installedAgent(reboot).session==installed.session);
  assert(npmcompanion::agentPrivate(home+"/server.pem")=="server");
- npm::writeNew(home+"/autostart","NBTPM-BT-AUTOSTART-1\n"+installed.session+"\n"+installed.digest+"\n");
+ assert(!npm::independentAgentEntry(l));
+ npmcompanion::setAgentAutostart(l,true);
+ npmcompanion::setAgentAutostart(l,true);
+ assert(npm::independentAgentEntry(l) && !npm::sharedAgentEntry(l));
+ assert(!npm::exists(l.plugins+"/NpmManager"));
+ assert(npm::read(npm::agentEntryDir(l)+"/libNpmManagerAgent.so")==std::string("ELF\0X",5));
  assert(npmcompanion::agentAutostart(l,installed));
  // A staged update preserves the enrolled TLS identity and old executable.
  std::string upgradeSource=l.root+"/dev/shmem/next-agent";
@@ -85,7 +91,7 @@ int main(int argc,char** argv){
  assert(unlink((l.root+"/dev/shmem/nbtpm-bt-boot-attempt").c_str())==0);
  npmcompanion::markAgentStopped(l);assert(!npmcompanion::claimAgentBoot(l,installed));
  npmcompanion::clearAgentStop(l);assert(npmcompanion::claimAgentBoot(l,installed));
- npmcompanion::setAgentAutostart(l,false);assert(!npmcompanion::agentAutostart(l,installed));assert(!npmcompanion::claimAgentBoot(l,installed));
+ npmcompanion::setAgentAutostart(l,false);assert(!npm::exists(npm::agentEntryDir(l)));assert(!npmcompanion::agentAutostart(l,installed));assert(!npmcompanion::claimAgentBoot(l,installed));
  npm::writeNew(home+"/other","leave this alone");blocked=false;try{npmcompanion::removeAgent(l);}catch(const npm::Error&){blocked=true;}
  assert(blocked && npm::exists(home+"/agent") && npm::exists(home+"/server.key"));assert(unlink((home+"/other").c_str())==0);
  npmcompanion::removeAgent(l);assert(!npm::exists(home) && npm::read(source)=="synthetic agent");
@@ -105,10 +111,13 @@ class InstalledAgentTests(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
     cls.temp=tempfile.TemporaryDirectory();cls.addClassCleanup(cls.temp.cleanup);cls.folder=Path(cls.temp.name)
+    (cls.folder/'agent_build_version.hpp').write_text('static const char kInstalledAgentVersion[]="0.2.34-dev";')
+    (cls.folder/'agent_entry_blob.hpp').write_text('static const unsigned char agentEntryBlob[]={69,76,70,0,88};')
     source=cls.folder/'driver.cpp';source.write_text(DRIVER);cls.binary=cls.folder/'driver'
-    subprocess.run(['g++','-O2','-std=c++98','-Wall','-Wextra','-Werror','-Wno-deprecated-declarations','-Wno-misleading-indentation','-I',str(ROOT),str(source),'-lcrypto','-o',str(cls.binary)],check=True)
+    subprocess.run(['g++','-O2','-std=c++98','-Wall','-Wextra','-Werror','-Wno-deprecated-declarations','-Wno-misleading-indentation','-I',str(cls.folder),'-I',str(ROOT),str(source),'-lcrypto','-o',str(cls.binary)],check=True)
  def test_enrollment_survives_reboot_and_commands_are_correlated(self):
     root=self.folder/'hu';(root/'var/opt/nbtpm').mkdir(parents=True,mode=0o700);(root/'fs/sda1/opt').mkdir(parents=True);(root/'dev/shmem').mkdir(parents=True)
+    (root/'fs/sda0/opt/hmi/ID5/data/ro/Plugins').mkdir(parents=True)
     subprocess.run([str(self.binary),str(root)],check=True,timeout=10)
  def script(self,started=False,failed=False):
     with tempfile.TemporaryDirectory() as temp:

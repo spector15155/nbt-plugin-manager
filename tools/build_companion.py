@@ -35,6 +35,16 @@ def main():
     sdk=Path(os.environ.get('QNX_HOST','C:/QNX650/host/win32/x86'))
     environment=dict(os.environ,QNX_HOST=str(sdk),QNX_TARGET=os.environ.get('QNX_TARGET','C:/QNX650/target/qnx6'))
     environment['PATH']=str(sdk/'usr/bin')+os.pathsep+environment['PATH']
+    entry=BUILD/'libNpmManagerAgent.so'
+    subprocess.run([str(sdk/'usr/bin/qcc.exe'),'-Vgcc_ntoarmv7le_cpp','-O2','-D_QNX_SOURCE',
+        '-march=armv7-a','-mfpu=vfpv3','-mfloat-abi=softfp','-fPIC','-shared',
+        '-Wl,-soname,libNpmManagerAgent.so','-o',str(entry),str(ROOT/'hmi/agent_entry.cpp'),'-lang-c++'],
+        env=environment,check=True)
+    raw_entry=entry.read_bytes()
+    if not raw_entry.startswith(b'\x7fELF') or b'pluginAppInfo' not in raw_entry or len(raw_entry)>262144:
+        raise ValueError('Invalid Bluetooth startup module')
+    (BUILD/'agent_entry_blob.hpp').write_text('static const unsigned char agentEntryBlob[]={\n'+
+        '\n'.join(','.join(map(str,raw_entry[i:i+32]))+',' for i in range(0,len(raw_entry),32))+'\n};\n',encoding='ascii')
     tls=ROOT/'build/companion-tls/target/armv7/libnbt_companion_tls.a'
     if not tls.is_file():raise RuntimeError('Build tools/build_companion_tls.py first')
     with (BUILD/'phone_helpers.hpp').open('w',encoding='ascii',newline='\n') as h:

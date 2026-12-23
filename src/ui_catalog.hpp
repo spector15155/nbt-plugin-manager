@@ -22,7 +22,13 @@ inline bool thirdPartyId(const std::string& id) {
         (id.size()>3 && id.substr(0,3)=="Npm" && id.substr(0,10)!="NpmManager" &&
          id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")==std::string::npos));
 }
-inline bool visible(const Row& row){return (row.source==0 || row.source==2) && thirdPartyId(row.id) && (row.kind==0 || row.kind==3 || row.kind==4);}
+inline bool programId(const std::string& id){
+    return token(id) && id.size()<=64 && !thirdPartyId(id) && id.find("NpmManager")!=0 &&
+           id!="." && id!=".." && id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")==std::string::npos;
+}
+inline bool visible(const Row& row){
+    if(row.kind==2)return row.source==1 && row.enabled==2 && row.autostart==2 && programId(row.id);
+    return (row.source==0 || row.source==2) && thirdPartyId(row.id) && (row.kind==0 || row.kind==3 || row.kind==4);}
 inline std::string adoptFileName(const std::string& id){need(thirdPartyId(id),"PM028","Unsafe plugin id");return std::string("adopted-")+id;}
 inline bool adopted(const SettingsRoot& settings,const std::string& id){
     std::string path=settings.file(adoptFileName(id));if(!exists(path))return false;
@@ -62,7 +68,7 @@ inline std::string manifestVersion(const std::string& xml) {
 // Package ids and HMI folder names need not match. Index the exact
 // manifest placements recorded by commitNbtpkg once per inventory.
 typedef std::map<std::string,std::string> PackageVersions;
-inline PackageVersions packageVersions(const Layout& l){
+inline PackageVersions packageVersions(const Layout& l,Catalog* programs=0){
     PackageVersions versions;
     try{
         const std::string dir=l.settings()+"/nbtpkg-registry";
@@ -81,9 +87,27 @@ inline PackageVersions packageVersions(const Layout& l){
                !std::getline(input,version) || version.size()>40 || !token(version) || version=="0.0.0" ||
                !std::getline(input,digest) || !hex(digest) || !std::getline(input,op) || op.size()!=32 ||
                op.find_first_not_of("0123456789abcdef")!=std::string::npos)continue;
+            bool hasManifest=false,hasProgram=false,validProgram=true;
             while(std::getline(input,dest)){
+                if(dest.compare(0,7,"${app}/")==0){
+                    std::string name=dest.substr(7);
+                    if(!token(name) || name=="." || name==".." || name.find('/')!=std::string::npos){validProgram=false;continue;}
+                    std::string binary=l.aa+"/"+name;
+                    if(!exists(binary)){validProgram=false;continue;}
+                    path(binary);
+                    struct stat executable=regular(binary,32*1024*1024);
+                    if(executable.st_uid!=geteuid() || executable.st_nlink!=1 || !(executable.st_mode&0100) ||
+                       (executable.st_mode&07022))validProgram=false;
+                    hasProgram=true;
+                    continue;
+                }
                 if(dest.compare(0,11,"${plugins}/") && dest.compare(0,15,"${var_plugins}/"))continue;
+                hasManifest=true;
                 if(!versions.insert(std::make_pair(dest,version)).second)versions[dest]="unknown";
+            }
+            if(programs && !hasManifest && hasProgram && validProgram && programId(id)){
+                Row row;row.id=id;row.version=version;row.kind=2;row.source=1;
+                if(programs->rows.size()<MaxRows)programs->rows.push_back(row);else ++programs->omitted;
             }
         }catch(const std::exception&){}
     }catch(const std::exception&){}
@@ -213,7 +237,7 @@ inline Catalog collect(const Layout& layout) {
     const char* roots[]={"/fs/sda0/opt/hmi/ID5/data/ro/Plugins","/fs/sda0/opt/hmi/ID5/data/ro/PluginsCoded",
         "/fs/sda1/opt/hmi/data/ID5/Plugins","/fs/sda1/opt/hmi/data/ID5/PluginsCoded"};
     Catalog out;
-    const PackageVersions versions=packageVersions(layout);
+    const PackageVersions versions=packageVersions(layout,&out);
     for(unsigned source=0;source<4;++source){
         if(source%2)continue; // Factory PluginsCoded trees never enter the user catalog.
         std::vector<std::string> folders=entries(layout.root+roots[source]);
@@ -281,6 +305,7 @@ inline Catalog decode(const std::string& raw,unsigned session,const std::string&
 inline const char* name(const Row& r){return r.id=="NbtAad"?"Android Auto":r.id.c_str();}
 inline unsigned icon(const Row& r){return r.id=="NbtAad"?55002:55003;}
 inline std::string summary(const Row& r){
+    if(r.kind==2)return "Installed program | "+versionLabel(r);
     return std::string(r.kind==4?"Adopted":r.kind==3?"Managed plugin":"Not managed")+
         " | "+(r.enabled==1?"Enabled":r.enabled==0?"Disabled":"State unknown")+" | "+versionLabel(r);
 }

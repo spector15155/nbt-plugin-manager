@@ -12,6 +12,7 @@
 #include <sys/wait.h>
 extern char** environ;
 #endif
+#include "agent_entry.hpp"
 namespace npm {
 // A fixed old/new kit transaction. Publication always requires confirmed unmapping.
 class StoreInstall {
@@ -113,7 +114,7 @@ private:
             std::string file=folder+"/"+storeNames[i];trusted(file,2*1024*1024);struct stat s=regular(file,2*1024*1024);
             mode_t mode=previous?0600:((i==0 || (i>=5 && i<=7))?0755:(i==8?0600:0644));
             need((s.st_mode&07777)==mode,"PM029","Unexpected preparation permissions: "+file);
-            std::string digest=sha(file);bool matches=digest==(previous?baseline[i]:storeHashes[i]);
+            std::string digest=storeFileDigest(file,i);bool matches=digest==(previous?baseline[i]:storeHashes[i]);
             fprintf(stderr,"NBTPM-PREPARATION-1 file=%s size=%lu sha256=%s pinned=%u\n",file.c_str(),(unsigned long)s.st_size,digest.c_str(),unsigned(matches));
             need(matches,"PM029","Preparation copy differs from the pinned kit: "+file);
         }
@@ -253,6 +254,12 @@ public:
             const char* names[]={"store-autostart","store-autostart-attempt"};
             for(unsigned i=0;i<2;++i){std::string file=state(names[i]);path(file);hadAutostart[i]=exists(file);if(hadAutostart[i])oldAutostart[i]=privateText(file,4096);}
             checkOld();
+            if(hadAutostart[0]){
+                const std::string prefix="NBTPM-STORE-AUTOSTART-1\n"+fp+"\n"+baseline[0]+"\n"+baseline[1]+"\n";
+                need(oldAutostart[0].size()==prefix.size()+33 && oldAutostart[0].find(prefix)==0 &&
+                     oldAutostart[0].substr(prefix.size(),32).find_first_not_of("0123456789abcdef")==std::string::npos &&
+                     oldAutostart[0][prefix.size()+32]=='\n',"PM029","Previous Store autostart permission is invalid");
+            }
         }
         need(exists(l.plugins+"/NbtAad/NbtAad.manifest"),"PM029","Reviewed NbtAad layout required");
         const char* markers[]={"boot-trial","boot-attempt","hmi-attempt"};
@@ -311,7 +318,7 @@ public:
             else for(unsigned i=5;i<9;++i)need(fileRename(tx+"/new-helper/"+storeNames[i],installed(i))==0,"PM029","Cannot publish paired helper");
             // The Store grant belongs to the old build, but the independent
             // agent setting must still have its HMI entry after an upgrade.
-            if(exists(l.root+"/fs/sda1/opt/nbtpm-bt/autostart")){
+            if(sharedAgentEntry(l) || (!fresh && hadAutostart[0])){
                 std::string data=read(installed(1),4096);
                 const std::string no="<autoStart>no</autoStart>";
                 need(shaBytes(data)==storeHashes[1] && data.find(no)!=std::string::npos,"PM029","Unexpected staged manifest");
@@ -324,8 +331,7 @@ public:
         need(unlink(state("volume-uncertain").c_str())==0,"PM029","Read-only publication is unconfirmed");sync();published=true;journal("files-installed");
         if(fresh)writeNew(l.configPath(),"NBTPM-DEVICE-1 "+fp+" deny-local-packages\n");
         else for(unsigned i=0;i<3;++i){need(privateText(state(markers[i]),4096)==oldState[i],"PM029","Trial changed before archival");need(fileRename(state(markers[i]),history+"/previous-"+markers[i])==0,"PM029","Cannot archive previous trial");}
-        // New files ship with autostart off. Preserve the old version's grant
-        // and attempt together so explicit enable can create a matching pair.
+        // Retire the old attempt and bind the existing preference to the new kit.
         if(!fresh){
             const char* names[]={"store-autostart","store-autostart-attempt"};
             for(unsigned i=0;i<2;++i)if(hadAutostart[i]){
@@ -334,6 +340,8 @@ public:
             }
             sync();
         }
+        if(!fresh && hadAutostart[0])
+            writeNew(state("store-autostart"),"NBTPM-STORE-AUTOSTART-1\n"+fp+"\n"+storeHashes[0]+"\n"+storeHashes[1]+"\n"+operation+"\n");
         writeNew(state("boot-trial"),fp+"\n"+storeHashes[1]+"\n"+storeHashes[0]+"\n");
         long now=(long)time(NULL);need(now>0 && now<=2147483647L,"PM029","Invalid trial clock");
         std::ostringstream checkpoint,arm;checkpoint<<"NBTPM-BOOT-ATTEMPT-1 "<<fp<<" "<<now<<"\n";arm<<"NBTPM-HMI-1 "<<fp<<" "<<now<<"\n";

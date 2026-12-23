@@ -18,7 +18,7 @@ class StoreSessionStart {
     }
     void absent(const std::string& p)const{path(p);need(!exists(p),"PM035","Unresolved start state: "+p);}
     void installed()const{
-        if(!mapped)need(!exists(state("store-autostart")),"PM035","Disable store autostart before a separate one-time trial");
+        // The explicit one-shot arm has priority over the boot grant.
         for(unsigned i=0;i<9;++i){std::string p=i<5?l.plugins+"/NpmManager/"+storeNames[i]:l.state+"/"+storeNames[i];struct stat s=regular(p,2*1024*1024);
             need(s.st_uid==geteuid() && s.st_nlink==1 && !(s.st_mode&07022) && storeFileDigest(p,i)==storeHashes[i],"PM035","Only the exact current store build may start");}
         need(deviceFingerprint(l)==liveFirmware && text(l.configPath())=="NBTPM-DEVICE-1 "+fp+" deny-local-packages\n","PM035","Firmware or profile changed");

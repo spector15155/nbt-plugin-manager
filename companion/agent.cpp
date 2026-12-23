@@ -256,7 +256,15 @@ bool readExact(nbt_companion::TlsStream& stream,void* buffer,unsigned length,uin
     return done==length;
 }
 bool writeExact(nbt_companion::TlsStream& stream,const std::string& data){
-    unsigned done=0;while(done<data.size()){int n=stream.Write(data.data()+done,int(std::min(size_t(16384),data.size()-done)),1000);if(n<=0)return false;done+=unsigned(n);}return true;
+    unsigned done=0;
+    const uint64_t deadline=npmcompanion::nowMs()+20000;
+    while(done<data.size() && !stopped && npmcompanion::nowMs()<deadline){
+        int n=stream.Write(data.data()+done,int(std::min(size_t(8192),data.size()-done)),1000);
+        if(n==nbt_companion::TlsStream::Timeout)continue;
+        if(n<=0)return false;
+        done+=unsigned(n);
+    }
+    return done==data.size();
 }
 // Public certificates only, over the car-initiated channel to a connected,
 // paired peer. Neither the greeting nor a claimed fingerprint grants a role.
@@ -344,6 +352,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         if(!stopped)gap.waitForWork(persistent?-1:int(std::min<uint64_t>(30000,expires>now?expires-now:0)));
       }
       if(!found || stopped)break;
+      bool reconnect=false;
       {
         const bool inbound=candidate.node.path!=npm_companion::kCarDialNode;
         struct stat before,opened;
@@ -369,6 +378,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         const bool ready=!persistent || (!candidate.address.empty() && exchangeIdentity(fd,certificate,session,phoneCert,phonePin));
         const bool authenticated=ready && stream.OpenServerPem(fd,certificate,key,
             phonePin==pin?client:phoneCert,phonePin,15000);
+        reconnect=authenticated && outboundOnly;
         try{if(authenticated){
             publish(session,ttl,"connected","Mutually authenticated phone connected",true);
             runtime.authenticatedPin=phonePin;
@@ -379,11 +389,17 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
             }
             npmcompanion::Session protocol(session,inbox,runtime,owner);
             unsigned frames=0;
-            while(!stopped && npmcompanion::nowMs()<expires && ++frames<=4096){
-                std::string h(npmcompanion::HeaderSize,'\0');if(!readExact(stream,&h[0],unsigned(h.size()),expires,true))break;
+            while(!stopped && npmcompanion::nowMs()<expires && ++frames<=8192){
+                std::string h(npmcompanion::HeaderSize,'\0');if(!readExact(stream,&h[0],unsigned(h.size()),expires,true)){
+                    fprintf(stderr,"Bluetooth header ended after %u frames: %.200s\n",frames-1,stream.LastError().c_str());break;
+                }
                 npmcompanion::Frame frame=npmcompanion::header(h);unsigned length=npmcompanion::be32((const unsigned char*)h.data()+16);frame.data.resize(length);
-                if(length && !readExact(stream,&frame.data[0],length,expires))break;
-                if(!writeExact(stream,npmcompanion::encode(protocol.dispatch(frame))))break;
+                if(length && !readExact(stream,&frame.data[0],length,expires)){
+                    fprintf(stderr,"Bluetooth read failed: frame=%u bytes=%u %.200s\n",frames,length,stream.LastError().c_str());break;
+                }
+                if(!writeExact(stream,npmcompanion::encode(protocol.dispatch(frame)))){
+                    fprintf(stderr,"Bluetooth reply failed: frame=%u bytes=%u %.200s\n",frames,length,stream.LastError().c_str());break;
+                }
             }
         }else if(connections<=8)fprintf(stderr,"companion TLS refused: %.300s\n",stream.LastError().c_str());
         }catch(...){stream.Close();close(fd);throw;}
@@ -393,7 +409,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         if(close(fd)<0)fprintf(stderr,"Bluetooth channel close failed (errno=%d); releasing link\n",errno);
         if((!authenticated && !persistent) || stopped || npmcompanion::nowMs()>=expires)break;
       }
-      gap.releaseCarLink();
+      gap.releaseCarLink(reconnect);
       publish(session,persistent?0:unsigned((expires-npmcompanion::nowMs())/1000),"waiting","Car link closed; waiting for another readiness signal",true);
     }
     wakeFd=-1;gap.stop();publish(session,0,"stopped",persistent?"Installed agent stopped for this HU session":"Debug agent stopped; no autostart",true);return 0;
@@ -531,6 +547,10 @@ int main(int argc,char** argv){
             npmcompanion::LeaseLock lease(l.settingsRoot);
             signal(SIGTERM,stopSignal);signal(SIGINT,stopSignal);signal(SIGPIPE,SIG_IGN);setvbuf(stdout,0,_IONBF,0);
             if(!strcmp(argv[2],"15"))for(unsigned i=0;i<150 && !stopped;++i)usleep(100000);
+            if(!stopped && npmcompanion::agentAutostart(l,c) && !npm::independentAgentEntry(l)){
+                try{npmcompanion::setAgentAutostart(l,true);}
+                catch(const std::exception& e){fprintf(stderr,"Startup migration deferred: %s\n",e.what());}
+            }
             result=stopped?0:serve(c.session,c.pin,0,true);
             }
             if(pendingBinary.empty())return result;

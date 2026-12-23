@@ -68,6 +68,9 @@ class GapLongIdleTest(unittest.TestCase):
     def test_no_background_dial(self):
         gap=(ROOT/'companion/gap_service.cpp').read_text()
         agent=(ROOT/'companion/agent.cpp').read_text()
+        self.assertIn("gap.releaseCarLink(reconnect)",agent)
+        self.assertIn("reconnect=authenticated && outboundOnly",agent)
+        self.assertIn("impl_->dialNotBefore=std::max(now+1500,impl_->nextDial)",gap)
         self.assertNotIn("nextPresencePoll",gap)
         self.assertIn("kInfDeviceListChanged",gap)
         self.assertIn("advertisedStore(payload,len,dialAddress)",gap)

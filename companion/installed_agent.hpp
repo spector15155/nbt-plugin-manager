@@ -160,20 +160,66 @@ struct AgentUpdate {
         sync();
     }
 };
+#ifdef NBTPM_AGENT_BUILD_VERSION
+#include "agent_entry_blob.hpp"
+struct EntryMount {
+    const npm::Layout& l;bool mounted;
+    explicit EntryMount(const npm::Layout& layout):l(layout),mounted(false){
+        npm::confirmApplicationVolume(l.root+"/fs/sda0",true);
+        npm::need(!npm::exists(l.settingsRoot.file("volume-uncertain")),"BT011","Application volume needs verification");
+        npm::writeNew(l.settingsRoot.file("volume-uncertain"),"bluetooth-entry\n");sync();
+        try{npm::storeLifecycleMount(l,true);mounted=true;}
+        catch(...){try{npm::storeLifecycleMount(l,false);}catch(...){}throw;}
+    }
+    void finish(){
+        npm::storeLifecycleMount(l,false);mounted=false;
+        npm::need(unlink(l.settingsRoot.file("volume-uncertain").c_str())==0,"BT011","Volume marker not cleared");sync();
+    }
+    ~EntryMount(){if(mounted)try{finish();}catch(...){}}
+};
+inline void publishAgentEntry(const npm::Layout& l,bool enabled){
+    const std::string dir=npm::agentEntryDir(l),base=npm::parent(dir);
+    const std::string lib="/libNpmManagerAgent.so",xml="/NpmManagerAgent.manifest";
+    const std::string blob((const char*)agentEntryBlob,sizeof(agentEntryBlob));
+    if(npm::independentAgentEntry(l)){
+        npm::need(npm::entries(dir).size()==2 && npm::sha(dir+lib)==npm::shaBytes(blob),
+                  "BT011","Bluetooth startup module changed; files retained");
+        if(enabled)return;
+        EntryMount mount(l);
+        npm::need(unlink((dir+xml).c_str())==0 && unlink((dir+lib).c_str())==0 && rmdir(dir.c_str())==0,
+                  "BT011","Cannot remove Bluetooth startup module");
+        sync();mount.finish();return;
+    }
+    if(!enabled)return;
+    npm::path(base);
+    struct stat st;
+    npm::need(lstat(base.c_str(),&st)==0 && S_ISDIR(st.st_mode) && st.st_uid==geteuid() && !(st.st_mode&0022),
+              "BT011","HMI user plugin directory unavailable or writable by other users");
+    const std::string stage=npm::parent(base)+"/nbtpm-agent-entry-"+npm::shaBytes(blob).substr(0,16);
+    npm::path(stage,true);
+    EntryMount mount(l);
+    npm::need(mkdir(stage.c_str(),0755)==0,"BT011","Cannot stage Bluetooth startup module");
+    try{
+        npm::writeNew(stage+lib,blob,0755);
+        npm::writeNew(stage+xml,npm::agentEntryManifest(),0644);
+        npm::need(npm::sha(stage+lib)==npm::shaBytes(blob) && !npm::exists(dir) && npm::fileRename(stage,dir)==0,
+                  "BT011","Cannot publish Bluetooth startup module");
+    }catch(...){unlink((stage+xml).c_str());unlink((stage+lib).c_str());rmdir(stage.c_str());throw;}
+    sync();mount.finish();
+}
+#endif
 inline void setAgentAutostart(const npm::Layout& l,bool on){
     AgentConfig c=installedAgent(l);std::string file=agentHome(l)+"/autostart";
     bool wasOn=agentAutostart(l,c);
-    if(!on && !wasOn)return;
-    const bool installed=npm::exists(l.plugins+"/NpmManager/NpmManager.manifest");
-    if(on)npm::need(installed,"BT011","Install Store for the HMI startup entry first.");
-    if(installed){
-        unsigned char random[16];npm::need(RAND_bytes(random,sizeof(random))==1,"BT011","Cannot create operation identity");
-        char op[33];for(unsigned i=0;i<16;++i)sprintf(op+2*i,"%02x",random[i]);
-        npm::StoreLifecycle store(l,op,0,0);
-        store.agentEntry(on);
-    }
+#ifdef NBTPM_AGENT_BUILD_VERSION
+    npm::OperationLock lock(l.settingsRoot);
+    if(on)publishAgentEntry(l,true);
+#endif
     if(on && !wasOn)npm::writeNew(file,"NBTPM-BT-AUTOSTART-1\n"+c.session+"\n"+c.digest+"\n");
-    if(!on)npm::need(unlink(file.c_str())==0,"BT011","Cannot disable agent autostart");
+    if(!on && wasOn)npm::need(unlink(file.c_str())==0,"BT011","Cannot disable agent autostart");
+#ifdef NBTPM_AGENT_BUILD_VERSION
+    if(!on)publishAgentEntry(l,false);
+#endif
 }
 inline void removeAgentAt(const std::string& home){
     agentAt(home);

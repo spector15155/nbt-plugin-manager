@@ -33,7 +33,7 @@ public:
     bool nextCandidate(Candidate& candidate, int timeoutMs);
     // The car-opened link on /dev/nbtstore, once the phone is listening and the stack has connected it.
     bool pollCarLink(Candidate& out);
-    void releaseCarLink();
+    void releaseCarLink(bool authenticated=false);
     void waitForWork(int maxMs) const;
     int wakeDescriptor() const;
     void finishPhoneLink(const Candidate& candidate,bool knocked);

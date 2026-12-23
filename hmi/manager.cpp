@@ -313,7 +313,8 @@ bmw::PluginApp* create(bmw::IDispatcher& d, const char* name, const bmw::Bundle&
         if(!npm::exists(layout.settingsRoot.file("store-autostart")) &&
            !npm::exists(layout.settingsRoot.file("hmi-arm")) &&
            npm::exists(layout.root+"/fs/sda1/opt/nbtpm-bt/autostart")){
-            if(!npm::exists(layout.settingsRoot.file("volume-uncertain")) &&
+            if(!npm::exists(layout.plugins+"/NpmManagerAgent/NpmManagerAgent.manifest") &&
+               !npm::exists(layout.settingsRoot.file("volume-uncertain")) &&
                !npm::exists(layout.settingsRoot.file("hmi-disabled")) &&
                npmApprovedHmiProfile(npm::storeJournalIdentity(layout)) &&
                npm::read(layout.plugins+"/NpmManager/NpmManager.manifest",4096).find("<autoStart>yes</autoStart>")!=std::string::npos)
@@ -322,7 +323,8 @@ bmw::PluginApp* create(bmw::IDispatcher& d, const char* name, const bmw::Bundle&
         }
     }catch(...){return NULL;}
     if (!npmguard::allowed()) return NULL;
-    npmagent::startWithStore();
+    if(access("/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManagerAgent/NpmManagerAgent.manifest",F_OK)!=0)
+        npmagent::startWithStore(); // Legacy agent, before migration.
     const char* required[] = { "_ZTVN3bmw8RunnableE", "_ZN3bmw9PluginApp11updateModelEjPKc",
         "_ZN3bmw9PluginApp6onInitEv", "_ZN3bmw9PluginApp12triggerEventEj", "_ZN3bmw9PluginApp10onFinalizeEv",
         "_ZN3bmw9PluginApp11updateModelEjb", "_ZN3bmw9PluginApp11updateModelEjRKNS_7ImageIDE",

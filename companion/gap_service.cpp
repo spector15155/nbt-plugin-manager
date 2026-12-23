@@ -558,14 +558,26 @@ void GapService::waitForWork(int maxMs) const {
     impl_->wake.wait(delay);
 }
 
-void GapService::releaseCarLink() {
+void GapService::releaseCarLink(bool authenticated) {
     pthread_mutex_lock(&impl_->mutex);
 
     impl_->dialHanded = false;
     impl_->dialBusy = false;
     impl_->dialPhase = Impl::DialIdle;
     impl_->knockUntil = 0;
+    // Outbound-only radios cannot receive a serial knock. Recheck the
+    // previously authenticated phone once, after its channel has drained.
+    // Failed opens/handshakes must never arm another dial.
+    if(authenticated && impl_->state.state()==DialReady && !impl_->dialAddress.empty()){
+        const uint64_t now=monotonicMs();
+        impl_->dialNotBefore=std::max(now+1500,impl_->nextDial);
+        impl_->knockUntil=impl_->dialNotBefore+kKnockWindowMs;
+        impl_->dialPhase=Impl::DialDevices;
+        impl_->singleTargetOnly=true;
+        printf("[GapService] rechecking paired phone after session close\n");fflush(stdout);
+    }
     pthread_mutex_unlock(&impl_->mutex);
+    impl_->wake.notify();
 }
 
 void GapService::finishPhoneLink(const Candidate& candidate,bool knocked) {
