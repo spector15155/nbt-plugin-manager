@@ -26,6 +26,62 @@ volatile sig_atomic_t stopped=0;
 volatile sig_atomic_t wakeFd=-1;
 void stopSignal(int){stopped=1;npm_companion::GapWake::signal(wakeFd);}
 
+// The v5 package installs a standalone program, not an HMI plugin. Only
+// start the reviewed binary from its registered destination, never a package command.
+bool tileInstalled(const npm::Layout& l){
+    const std::string reg=l.settings()+"/nbtpkg-registry/"+npmcompanion::nbtpkgIdHash("aa-tile");
+    const std::string exe=l.aa+"/aa-tile";
+    if(!npm::exists(reg) || !npm::exists(exe))return false;
+    npm::path(reg);npm::path(exe);
+    const std::string record=npm::read(reg,65536);
+    const struct stat st=npm::regular(exe,14144);
+    return record.find("NBTPM-NBTPKG-1\naa-tile\n5.0.0\n")==0 &&
+        record.find("\n${app}/aa-tile\n")!=std::string::npos &&
+        st.st_uid==0 && st.st_nlink==1 && (st.st_mode&07777)==0755 &&
+        npm::sha(exe)=="d0f6f1255cc2cfaae990f43f2dca50505b2ee68d6b02a1866355c0caab6ba5df";
+}
+bool tileBlocked(){
+    if(access("/var/opt/aa-tile/DISABLED",F_OK)==0 || access("/var/opt/aa-tile/CRASHED",F_OK)==0 ||
+       access("/dev/shmem/aa-tile-launcher.pid",F_OK)==0)return true;
+    for(int i=0;i<10;++i){
+        char flag[64];snprintf(flag,sizeof(flag),"/mnt/umass%d/NO-AA-TILE",i);
+        if(access(flag,F_OK)==0)return true;
+    }
+    return false;
+}
+int runTile(const npm::Layout& l){
+    if(tileBlocked() || !tileInstalled(l))return 0;
+    const char* marker="/dev/shmem/nbtpm-aa-tile.once";
+    int fd=open(marker,O_CREAT|O_EXCL|O_WRONLY,0600);
+    if(fd<0)return 0;
+    close(fd);
+    while(access("/dev/shmem/nbt-aad-state",F_OK)!=0){
+        sleep(10);
+        if(tileBlocked() || access((l.aa+"/aa-tile").c_str(),X_OK)!=0){unlink(marker);return 0;}
+    }
+    sleep(20);
+    if(tileBlocked() || !tileInstalled(l) || access("/dev/shmem/nbt-aad-state",F_OK)!=0){unlink(marker);return 0;}
+    if(mkdir("/var/opt/aa-tile",0700)!=0 && errno!=EEXIST){unlink(marker);return 1;}
+    fprintf(stderr,"Launching aa-tile 5.0.0 in follow mode\n");
+    execl((l.aa+"/aa-tile").c_str(),"aa-tile","follow",(char*)0);
+    fprintf(stderr,"aa-tile exec failed: %d\n",errno);unlink(marker);return 1;
+}
+void scheduleTile(const npm::Layout& l){
+    try{
+        if(tileBlocked() || access("/dev/shmem/nbtpm-aa-tile.once",F_OK)==0 || !tileInstalled(l))return;
+        const std::string agent=npmcompanion::agentHome(l)+"/agent";
+        char* args[]={(char*)agent.c_str(),(char*)"tile-follow",0};
+        char* env[]={(char*)"PATH=/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin",(char*)"LD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib",(char*)"LC_ALL=C",0};
+        int null=open("/dev/null",O_RDWR);
+        if(null<0)return;
+        int map[]={null,2,2};inheritance attr;memset(&attr,0,sizeof(attr));
+        attr.flags=SPAWN_SETGROUP|SPAWN_SETSIGMASK|SPAWN_SETSIGDEF|SPAWN_NOZOMBIE;
+        attr.pgroup=SPAWN_NEWPGROUP;sigemptyset(&attr.sigmask);sigfillset(&attr.sigdefault);
+        pid_t child=spawn(agent.c_str(),3,map,&attr,args,env);close(null);
+        fprintf(stderr,"aa-tile startup helper pid=%d\n",int(child));
+    }catch(const std::exception& e){fprintf(stderr,"aa-tile unavailable: %.180s\n",e.what());}
+}
+
 std::string prefix;
 std::string pendingBinary;
 npmcompanion::AgentConfig pendingConfig;
@@ -225,7 +281,11 @@ public:
             return "restarting\n";
         }
         if(offer.kind=="store") return npmcompanion::commitStore(offer,archive);
-        if(offer.kind=="nbtpkg") return npmcompanion::commitNbtpkg(offer,archive);
+        if(offer.kind=="nbtpkg"){
+            std::string result=npmcompanion::commitNbtpkg(offer,archive);
+            if(persistent && offer.app=="aa-tile")scheduleTile(layout);
+            return result;
+        }
         throw npm::Error("BT007","Unsupported installation adapter");
     }
     void stop(){if(persistent)npmcompanion::markAgentStopped(layout);stopped=1;}
@@ -246,11 +306,16 @@ public:
         state.message=state.autostart?"Agent autostart enabled with the store. Store autostart must stay enabled.":"Agent autostart disabled. The current agent keeps running until stopped or the HU shuts down.";return state;
     }
 };
-bool readExact(nbt_companion::TlsStream& stream,void* buffer,unsigned length,uint64_t expiry,bool idle=false){
+bool readExact(nbt_companion::TlsStream& stream,void* buffer,unsigned length,uint64_t expiry,bool idle=false,const npm_companion::Candidate* link=0){
     unsigned done=0;uint64_t packetDeadline=idle?expiry:std::min(expiry,npmcompanion::nowMs()+20000);
     while(done<length && !stopped && npmcompanion::nowMs()<packetDeadline){
         int n=stream.Read((char*)buffer+done,int(std::min(16384U,length-done)),idle && !done?4000:1000);
-        if(n==nbt_companion::TlsStream::Timeout)continue;
+        if(n==nbt_companion::TlsStream::Timeout){
+            struct stat node;
+            if(link && (lstat(link->node.path.c_str(),&node)!=0 ||
+                    uint64_t(node.st_dev)!=link->node.device || uint64_t(node.st_ino)!=link->node.inode))return false;
+            continue;
+        }
         if(n<=0)return false;if(!done && idle)packetDeadline=std::min(expiry,npmcompanion::nowMs()+20000);done+=unsigned(n);
     }
     return done==length;
@@ -390,7 +455,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
             npmcompanion::Session protocol(session,inbox,runtime,owner);
             unsigned frames=0;
             while(!stopped && npmcompanion::nowMs()<expires && ++frames<=8192){
-                std::string h(npmcompanion::HeaderSize,'\0');if(!readExact(stream,&h[0],unsigned(h.size()),expires,true)){
+                std::string h(npmcompanion::HeaderSize,'\0');if(!readExact(stream,&h[0],unsigned(h.size()),expires,true,&candidate)){
                     fprintf(stderr,"Bluetooth header ended after %u frames: %.200s\n",frames-1,stream.LastError().c_str());break;
                 }
                 npmcompanion::Frame frame=npmcompanion::header(h);unsigned length=npmcompanion::be32((const unsigned char*)h.data()+16);frame.data.resize(length);
@@ -513,10 +578,11 @@ int updateInstalled(const npm::Layout& l,const std::string& binary,const npmcomp
 }
 int main(int argc,char** argv){
     struct utsname u;if(geteuid()!=0 || uname(&u)!=0 || strcmp(u.sysname,"QNX") || (strcmp(u.nodename,"hu-omap") && strncmp(u.nodename,"hu-omap.",8)))return 2;
-    if(argc>=2 && (!strcmp(argv[1],"boot") || !strcmp(argv[1],"start-installed") || !strcmp(argv[1],"serve-installed") || !strcmp(argv[1],"control"))){
+    if(argc>=2 && (!strcmp(argv[1],"tile-follow") || !strcmp(argv[1],"boot") || !strcmp(argv[1],"start-installed") || !strcmp(argv[1],"serve-installed") || !strcmp(argv[1],"control"))){
         try{
             npm::Layout l;npmcompanion::AgentConfig c=npmcompanion::installedAgent(l);
             npm::need(npmApprovedHmiProfile(c.firmware),"BT011","Incompatible HMI layout");prefix="/dev/shmem/nbtpm-bt-"+c.session;
+            if(argc==2 && !strcmp(argv[1],"tile-follow"))return runTile(l);
             if(!strcmp(argv[1],"control")){
                 npm::need(argc==3,"BT011","Agent action required");std::string action=argv[2];
                 npm::need(action=="status" || action=="enable" || action=="disable" || action=="remove" || action=="details","BT011","Unknown agent action");
@@ -551,6 +617,7 @@ int main(int argc,char** argv){
                 try{npmcompanion::setAgentAutostart(l,true);}
                 catch(const std::exception& e){fprintf(stderr,"Startup migration deferred: %s\n",e.what());}
             }
+            if(!stopped)scheduleTile(l);
             result=stopped?0:serve(c.session,c.pin,0,true);
             }
             if(pendingBinary.empty())return result;

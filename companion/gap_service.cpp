@@ -204,10 +204,12 @@ struct GapService::Impl {
     bool initialDiscovery,singleTargetOnly;
     GapWake wake;
     uint64_t dialNotBefore, knockUntil, nextDial;
+    std::string returnPeer;
+    uint64_t retryAt,retryUntil;
     bool dialHanded, dialBusy;
     Impl() : client(NULL), registered(false), registrationAttempted(false), registrationComplete(false),
         deregisterDone(false), deregisterError(0xffffffffu), dialPhase(DialIdle), phoneIndex(0), initialDiscovery(true), singleTargetOnly(false), dialNotBefore(0), knockUntil(0),
-        nextDial(0), dialHanded(false), dialBusy(false) {
+        nextDial(0), retryAt(0), retryUntil(0), dialHanded(false), dialBusy(false) {
         pthread_mutex_init(&mutex, NULL);
     }
     ~Impl() { pthread_mutex_destroy(&mutex); }
@@ -271,6 +273,7 @@ struct GapService::Impl {
             }
             // Revalidate the target against a fresh device list.
             bool discovery=dialAddress.empty();
+            if(parsed && retryAt && !isConnectedPhone(phones,returnPeer))retryAt=0;
             bool eligible=parsed && !dialAddress.empty() && isConnectedPhone(phones,dialAddress) &&
                           (!singleTargetOnly || singleStoreTarget(phones,dialAddress));
 
@@ -554,6 +557,10 @@ void GapService::waitForWork(int maxMs) const {
         const int remaining=impl_->dialNotBefore>now?int(impl_->dialNotBefore-now):0;
         if(delay<0 || remaining<delay)delay=remaining;
     }
+    if(impl_->retryAt && !impl_->dialBusy && !impl_->knockUntil && impl_->dialPhase==Impl::DialIdle){
+        const int remaining=impl_->retryAt>now?int(impl_->retryAt-now):0;
+        if(delay<0 || remaining<delay)delay=remaining;
+    }
     pthread_mutex_unlock(&impl_->mutex);
     impl_->wake.wait(delay);
 }
@@ -566,14 +573,17 @@ void GapService::releaseCarLink(bool authenticated) {
     impl_->dialPhase = Impl::DialIdle;
     impl_->knockUntil = 0;
     // Outbound-only radios cannot receive a serial knock. Recheck the
-    // previously authenticated phone once, after its channel has drained.
+    // last authenticated phone for a bounded window after channel teardown.
     // Failed opens/handshakes must never arm another dial.
     if(authenticated && impl_->state.state()==DialReady && !impl_->dialAddress.empty()){
         const uint64_t now=monotonicMs();
         impl_->dialNotBefore=std::max(now+1500,impl_->nextDial);
         impl_->knockUntil=impl_->dialNotBefore+kKnockWindowMs;
         impl_->dialPhase=Impl::DialDevices;
-        impl_->singleTargetOnly=true;
+        impl_->singleTargetOnly=false;
+        impl_->returnPeer=impl_->dialAddress;
+        impl_->retryUntil=now+300000;
+        impl_->retryAt=impl_->dialNotBefore+12000;
         printf("[GapService] rechecking paired phone after session close\n");fflush(stdout);
     }
     pthread_mutex_unlock(&impl_->mutex);
@@ -619,6 +629,20 @@ bool GapService::pollCarLink(Candidate& out) {
         }
         pthread_mutex_unlock(&impl_->mutex);
         return false;
+    }
+    // A listener can appear well after Disconnect. Do not rediscover or dial
+    // unrelated phones. Every attempt rechecks the pairing and live link.
+    if(impl_->retryAt && now>=impl_->retryAt && !impl_->dialBusy && !impl_->knockUntil && impl_->dialPhase==Impl::DialIdle){
+        if(now>=impl_->retryUntil)impl_->retryAt=0;
+        else{
+            impl_->dialAddress=impl_->returnPeer;
+            impl_->dialService=kStoreServiceName;
+            impl_->singleTargetOnly=false;
+            impl_->dialNotBefore=std::max(now,impl_->nextDial);
+            impl_->knockUntil=impl_->dialNotBefore+kKnockWindowMs;
+            impl_->dialPhase=Impl::DialDevices;
+            impl_->retryAt=impl_->dialNotBefore+12000;
+        }
     }
     if(impl_->initialDiscovery && !impl_->dialBusy && impl_->dialPhase==Impl::DialIdle && !impl_->knockUntil){
         impl_->initialDiscovery=false;
