@@ -162,6 +162,16 @@ struct AgentUpdate {
 };
 #ifdef NBTPM_AGENT_BUILD_VERSION
 #include "agent_entry_blob.hpp"
+inline std::string startupDigest(){
+    static const std::string digest=npm::shaBytes(std::string((const char*)agentEntryBlob,sizeof(agentEntryBlob)));
+    return digest;
+}
+inline bool startupReady(const npm::Layout& l,const AgentConfig& c){
+    if(!agentAutostart(l,c))return false;
+    const std::string dir=npm::agentEntryDir(l);
+    if(!npm::exists(dir+"/NpmManagerAgent.manifest") || !npm::exists(dir+"/libNpmManagerAgent.so"))return false;
+    return npm::independentAgentEntry(l) && npm::sha(dir+"/libNpmManagerAgent.so")==startupDigest();
+}
 struct EntryMount {
     const npm::Layout& l;bool mounted;
     explicit EntryMount(const npm::Layout& layout):l(layout),mounted(false){
@@ -182,10 +192,24 @@ inline void publishAgentEntry(const npm::Layout& l,bool enabled){
     const std::string lib="/libNpmManagerAgent.so",xml="/NpmManagerAgent.manifest";
     const std::string blob((const char*)agentEntryBlob,sizeof(agentEntryBlob));
     if(npm::independentAgentEntry(l)){
-        npm::need(npm::entries(dir).size()==2 && npm::sha(dir+lib)==npm::shaBytes(blob),
+        const std::string installed=npm::sha(dir+lib);
+        // The same helper was shipped in kits 0.1.10 through 0.1.13.
+        const bool legacy=installed=="49fddc8ca233cfbec8c19b539c9707f2fabc3a28aaea42af6a85518f4304f3d0";
+        npm::need(npm::entries(dir).size()==2 && (installed==startupDigest() || legacy),
                   "BT011","Bluetooth startup module changed; files retained");
-        if(enabled)return;
+        if(enabled && installed==startupDigest())return;
         EntryMount mount(l);
+        if(enabled){
+            const std::string tmp=npm::parent(base)+"/nbtpm-agent-entry-"+startupDigest().substr(0,16)+".new";
+            npm::path(tmp,true);
+            npm::need(!npm::exists(tmp),"BT011","Previous startup module staging file retained");
+            npm::writeNew(tmp,blob,0755);
+            try{
+                npm::need(npm::sha(tmp)==startupDigest() && npm::sha(dir+lib)==installed &&
+                          npm::fileRename(tmp,dir+lib)==0,"BT011","Cannot replace Bluetooth startup module");
+            }catch(...){unlink(tmp.c_str());throw;}
+            sync();mount.finish();return;
+        }
         npm::need(unlink((dir+xml).c_str())==0 && unlink((dir+lib).c_str())==0 && rmdir(dir.c_str())==0,
                   "BT011","Cannot remove Bluetooth startup module");
         sync();mount.finish();return;
@@ -207,6 +231,8 @@ inline void publishAgentEntry(const npm::Layout& l,bool enabled){
     }catch(...){unlink((stage+xml).c_str());unlink((stage+lib).c_str());rmdir(stage.c_str());throw;}
     sync();mount.finish();
 }
+#else
+inline bool startupReady(const npm::Layout& l,const AgentConfig& c){return agentAutostart(l,c);}
 #endif
 inline void setAgentAutostart(const npm::Layout& l,bool on){
     AgentConfig c=installedAgent(l);std::string file=agentHome(l)+"/autostart";
@@ -219,6 +245,7 @@ inline void setAgentAutostart(const npm::Layout& l,bool on){
     if(!on && wasOn)npm::need(unlink(file.c_str())==0,"BT011","Cannot disable agent autostart");
 #ifdef NBTPM_AGENT_BUILD_VERSION
     if(!on)publishAgentEntry(l,false);
+    if(on)npm::need(startupReady(l,c),"BT011","Bluetooth startup module verification failed");
 #endif
 }
 inline void removeAgentAt(const std::string& home){

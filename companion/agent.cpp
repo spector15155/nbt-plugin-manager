@@ -159,7 +159,7 @@ std::string agentInformation(const npm::Layout& layout,const npmcompanion::Agent
         }
     }catch(const std::exception&){}
     out<<"NBTPM-HU-OVERVIEW-2\n"<<storeKit<<"\n"<<storeAuto<<"\n"<<npmcompanion::kInstalledAgentVersion<<"\n"
-       <<(npmcompanion::agentAutostart(layout,c)?"on":"off")<<"\n"<<"unconfirmed"<<"\n"<<pid<<"\n"<<manager<<"\n"<<ssh<<"\nEND-NBTPM-HU-OVERVIEW\n";
+       <<(npmcompanion::startupReady(layout,c)?"on":"off")<<"\n"<<"unconfirmed"<<"\n"<<pid<<"\n"<<manager<<"\n"<<ssh<<"\nEND-NBTPM-HU-OVERVIEW\n";
     return out.str();
 }
 class Backend:public npmcompanion::Runtime {
@@ -301,9 +301,9 @@ public:
         if(!npm::exists(npmcompanion::agentHome(layout))){npm::need(action=="status","BT011","Install the Bluetooth agent over ENET first");state.message="No installed Bluetooth agent";return state;}
         if(action=="remove"){npmcompanion::removeAgent(layout);stopped=1;state.message="Bluetooth agent and its phone enrollment removed. The store remains installed.";return state;}
         if(action=="enable" || action=="disable")npmcompanion::setAgentAutostart(layout,action=="enable");
-        npmcompanion::AgentConfig c=npmcompanion::installedAgent(layout);state.installed=true;state.autostart=npmcompanion::agentAutostart(layout,c);
+        npmcompanion::AgentConfig c=npmcompanion::installedAgent(layout);state.installed=true;state.autostart=npmcompanion::startupReady(layout,c);
         if(action=="details"){state.message=agentInformation(layout,c,true);return state;}
-        state.message=state.autostart?"Agent autostart enabled with the store. Store autostart must stay enabled.":"Agent autostart disabled. The current agent keeps running until stopped or the HU shuts down.";return state;
+        state.message=state.autostart?"Agent autostart enabled. Store autostart is independent.":"Agent autostart disabled. The current agent keeps running until stopped or the HU shuts down.";return state;
     }
 };
 bool readExact(nbt_companion::TlsStream& stream,void* buffer,unsigned length,uint64_t expiry,bool idle=false,const npm_companion::Candidate* link=0){
@@ -380,7 +380,14 @@ bool readKnock(int fd){
     return received==length;
 }
 
-int serve(const std::string& session,const std::string& pin,unsigned ttl,bool persistent=false,const std::string& previousPeer=""){
+void isolateAgentDescriptors(){
+    const long limit=sysconf(_SC_OPEN_MAX);
+    for(int i=3;i<(limit>0 && limit<65536?limit:65536);++i){
+        int flags=fcntl(i,F_GETFD);
+        if(flags>=0)fcntl(i,F_SETFD,flags|FD_CLOEXEC);
+    }
+}
+int serve(const std::string& session,const std::string& pin,unsigned ttl,bool persistent=false,const std::string& previousPeer="",bool* readyAtBoot=0){
     npm::Layout layout;std::string fp=npm::deviceFingerprint(layout);npm::need(npmApprovedHmiProfile(fp),"BT010","Incompatible HMI layout");
     npm::requireTransportLibrary("/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8","BT010");
     std::string client,certificate,key,error;
@@ -405,6 +412,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
     const bool outboundOnly=persistent && gap.state()==npm_companion::DialReady;
     npm::need((gap.registered() || outboundOnly) && !stopped,"BT010","Bluetooth registration and outbound readiness unconfirmed");
     publish(session,ttl,"waiting",outboundOnly?"Outbound RFCOMM ready; waiting for the paired phone":"Waiting for the enrolled phone to signal readiness",persistent && npm::exists(prefix+"-status"));
+    if(readyAtBoot)*readyAtBoot=true;
     if(persistent && !previousPeer.empty())gap.resumePeer(previousPeer);
     Backend runtime(fp,expires,persistent);npmcompanion::Inbox inbox(layout,session);npm_companion::Candidate candidate;
     unsigned connections=0;
@@ -489,11 +497,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
           const std::string peer=candidate.address;
           if(!peer.empty() && npmcompanion::installedAgent(layout).session==session){
               fprintf(stderr,"Reopening outbound Bluetooth service after session close\n");
-              const long limit=sysconf(_SC_OPEN_MAX);
-              for(int i=3;i<(limit>0 && limit<65536?limit:65536);++i){
-                  int flags=fcntl(i,F_GETFD);
-                  if(flags>=0)fcntl(i,F_SETFD,flags|FD_CLOEXEC);
-              }
+              isolateAgentDescriptors();
               if(!stopped)execl(exe.c_str(),exe.c_str(),"serve-installed","0",peer.c_str(),(char*)0);
               fprintf(stderr,"Cannot reopen Bluetooth service: %d\n",errno);
           }
@@ -618,7 +622,7 @@ int main(int argc,char** argv){
                     unsigned pid=npmcompanion::agentLockPid(l);if(pid){npm::need(kill(pid,SIGTERM)==0,"BT011","Cannot stop installed agent");uint64_t until=npmcompanion::nowMs()+8000;while(npmcompanion::agentLockPid(l) && npmcompanion::nowMs()<until)usleep(100000);npm::need(!npmcompanion::agentLockPid(l),"BT011","Agent has not stopped; files retained");}
                     npmcompanion::removeAgent(l);
                 }
-                printf("NBTPM-BT-MANAGE-1\ninstalled=%u\nautostart=%u\nEND-NBTPM-BT-MANAGE\n",action=="remove"?0:1,action=="remove"?0:unsigned(npmcompanion::agentAutostart(l,c)));return 0;
+                printf("NBTPM-BT-MANAGE-1\ninstalled=%u\nautostart=%u\nEND-NBTPM-BT-MANAGE\n",action=="remove"?0:1,action=="remove"?0:unsigned(npmcompanion::startupReady(l,c)));return 0;
             }
             if(!strcmp(argv[1],"boot")){
                 npm::need(argc==2,"BT011","Unexpected boot parameters");return npmcompanion::claimAgentBoot(l,c)?launchInstalled(c,15):0;
@@ -632,19 +636,37 @@ int main(int argc,char** argv){
                 return launchInstalled(c,0);
             }
             if(!strcmp(argv[1],"start-installed")){npm::need(argc==2,"BT011","Unexpected start parameters");npmcompanion::clearAgentStop(l);return launchInstalled(c,0);}
-            npm::need((argc==3 || (argc==4 && strlen(argv[3])==17 && !strcmp(argv[2],"0"))) && (!strcmp(argv[2],"0") || !strcmp(argv[2],"15")),"BT011","Invalid startup delay");
+            const bool firstBoot=argc==3 && !strcmp(argv[2],"15");
+            const bool retryBoot=argc==3 && !strcmp(argv[2],"boot-retry");
+            npm::need(firstBoot || retryBoot || ((argc==3 || (argc==4 && strlen(argv[3])==17)) && !strcmp(argv[2],"0")),"BT011","Invalid startup delay");
             int result=0;
             {
             npmcompanion::LeaseLock lease(l.settingsRoot);
             signal(SIGTERM,stopSignal);signal(SIGINT,stopSignal);signal(SIGPIPE,SIG_IGN);setvbuf(stdout,0,_IONBF,0);
-            if(!strcmp(argv[2],"15"))for(unsigned i=0;i<150 && !stopped;++i)usleep(100000);
-            if(!stopped && npmcompanion::agentAutostart(l,c) && !npm::independentAgentEntry(l)){
-                try{npmcompanion::setAgentAutostart(l,true);}
+            if(firstBoot || retryBoot){
+                for(unsigned i=0;i<150 && !stopped;++i)usleep(100000);
+                if(stopped || !npmcompanion::agentAutostart(l,c) || npm::exists(l.root+"/dev/shmem/nbtpm-bt-stopped"))return 0;
+            }
+            if(!stopped && npmcompanion::agentAutostart(l,c)){
+                try{if(!npmcompanion::startupReady(l,c))npmcompanion::setAgentAutostart(l,true);}
                 catch(const std::exception& e){fprintf(stderr,"Startup migration deferred: %s\n",e.what());}
             }
             if(argc==4)usleep(700000);
             if(!stopped && argc==3)scheduleTile(l);
-            result=stopped?0:serve(c.session,c.pin,0,true,argc==4?argv[3]:"");
+            bool ready=false;
+            try{result=stopped?0:serve(c.session,c.pin,0,true,argc==4?argv[3]:"",&ready);}
+            catch(const std::exception& failure){
+                // During cold boot the Bluetooth service may start later than HMI.
+                // A fresh process image discards DSI callbacks from the failed attempt.
+                if(firstBoot && !ready && !stopped && pendingBinary.empty() &&
+                   npmcompanion::installedAgent(l).digest==c.digest){
+                    fprintf(stderr,"Bluetooth startup failed, retrying once: %.240s\n",failure.what());
+                    const std::string exe=npmcompanion::agentHome(l)+"/agent";
+                    isolateAgentDescriptors();
+                    if(!stopped)execl(exe.c_str(),exe.c_str(),"serve-installed","boot-retry",(char*)0);
+                }
+                throw;
+            }
             }
             if(pendingBinary.empty())return result;
             try{
