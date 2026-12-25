@@ -47,11 +47,14 @@ int main(int argc,char** argv){
     npm::uicatalog::Catalog data;npm::uicatalog::Row row;row.id="NbtAad";row.enabled=1;row.autostart=1;data.rows.push_back(row);
     row.id="NpmDemo";row.kind=3;row.autostart=0;data.rows.push_back(row);
     row.id="NpmUnknown";row.kind=0;row.version="1.2.3";row.enabled=2;row.autostart=2;data.rows.push_back(row);render(data);
-    assert(fixture::strings[20]=="Android Auto" && fixture::strings[21]=="NpmDemo");
-    assert(fixture::images[30]==55002 && fixture::images[31]==55003);
-    for(unsigned i=0;i<8;++i){rowSlots[i]=i;assert(fixture::properties[(60+i)*100UL+3]==(i<3));}
+    assert(fixture::strings[200]=="Android Auto" && fixture::strings[201]=="NpmDemo");
+    assert(fixture::images[240]==55002 && fixture::images[241]==55003);
+    for(unsigned i=0;i<8;++i){rowSlots[i]=i;assert(fixture::properties[(280+i)*100UL+3]==(i<3));}
     bmw::Parcel requested(true);assert(openRow(&rowSlots[0],requested));assert(fixture::event==50);
-    assert(fixture::booleans[43] && fixture::booleans[44]);assert(fixture::properties[7201] && fixture::properties[7301]);
+    assert(fixture::textIds[5]==text::StopNow && fixture::booleans[44]);assert(fixture::properties[7201] && fixture::properties[7301]);
+    data.rows[0].autostart=0;std::swap(data.rows[0],data.rows[1]);render(data);
+    assert(selected==1 && !fixture::booleans[44]);
+    std::swap(data.rows[0],data.rows[1]);render(data);
     assert(openRow(&rowSlots[2],requested));assert(!fixture::properties[7203] && !fixture::properties[7303]);
     assert(fixture::properties[7701] && fixture::properties[7703]);
     assert(adopt(0,requested));assert(catalog.rows[2].kind==4);assert(fixture::textIds[42]==text::Adopted);
@@ -60,15 +63,14 @@ int main(int argc,char** argv){
     const char* hidden[]={"NpmManager","NpmManagerPreview","ActiveSeating","SecurityMenu"};
     for(unsigned i=0;i<4;++i){npm::uicatalog::Catalog denied;row.id=hidden[i];denied.rows.push_back(row);bool blocked=false;try{render(denied);}catch(const npm::Error&){blocked=true;}assert(blocked);}
     data.rows.clear();for(unsigned i=0;i<32;++i){row.id="NpmDemo";data.rows.push_back(row);}render(data);
-    assert(nextPage(0,requested) && page==1 && fixture::strings[14]=="9-16 / 32");
-    assert(nextPage(0,requested) && page==2);assert(nextPage(0,requested) && page==3);assert(!nextPage(0,requested));
-    assert(previousPage(0,requested) && page==2);data.rows.resize(33);bool rejected=false;try{render(data);}catch(const npm::Error&){rejected=true;}assert(rejected);
-    data.rows.clear();render(data);for(unsigned i=0;i<8;++i)assert(!fixture::properties[(60+i)*100UL+3]);
+    assert(fixture::properties[31103]);
+    data.rows.resize(33);bool rejected=false;try{render(data);}catch(const npm::Error&){rejected=true;}assert(rejected);
+    data.rows.clear();render(data);for(unsigned i=0;i<8;++i)assert(!fixture::properties[(280+i)*100UL+3]);
     npm::uicatalog::Catalog snapshot;row.id="NbtAad";row.kind=0;snapshot.rows.push_back(row);
     request=std::string(32,'b');polling=true;failed=false;readerPending=true;readerDeadline=monotonic()+20000000000ULL;
     npm::atomicText(settings.file("ui-catalog"),npm::uicatalog::encode(snapshot,(unsigned)getpid(),request));
     child=123;waitMode=1;unsigned posted=fixture::posts;poll(0);
-    assert(child==0 && !readerPending && !polling && fixture::strings[14]=="1-1 / 1" && fixture::posts==posted);
+    assert(child==0 && !readerPending && !polling && catalog.rows.size()==1 && fixture::posts==posted);
     poll(0);assert(fixture::posts==posted); // no permanent idle timer or repeated render
     npm::atomicText(settings.file("ui-catalog"),npm::uicatalog::encode(snapshot,(unsigned)getpid(),std::string(32,'c')));
     polling=true;readerPending=true;readerDeadline=monotonic()+20000000000ULL;child=123;poll(0);assert(readerPending && !failed);
@@ -81,7 +83,7 @@ int main(int argc,char** argv){
     assert(!toggleAutostart(0,requested));assert(!adopt(0,requested));
     npm::atomicText(settings.file("plugin-control"),"NBTPM-CONTROL-1\nstatus=complete\n");waitMode=2;poll(0);
     assert(catalog.rows[0].enabled==1 && catalog.rows[1].enabled==0 && selected==1);
-    assert(!fixture::booleans[43] && fixture::properties[7201] && fixture::properties[7301]);
+    assert(fixture::textIds[5]==text::LoadNow && fixture::properties[7201] && fixture::properties[7301]);
     // Results for autostart update the requested row after navigation.
     controlAutostart=true;controlIndex=0;controlEnable=true;controlPending=true;controlChild=456;polling=true;
     npm::atomicText(settings.file("plugin-control"),"mount diagnostic\nNBTPM-PLUGIN-AUTOSTART-1 0/NpmFirst/on\n");poll(0);

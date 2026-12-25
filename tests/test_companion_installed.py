@@ -62,7 +62,7 @@ int main(int argc,char** argv){
  assert(!npm::independentAgentEntry(l));
  npmcompanion::setAgentAutostart(l,true);
  npmcompanion::setAgentAutostart(l,true);
- assert(npm::independentAgentEntry(l) && !npm::sharedAgentEntry(l));
+ assert(npm::independentAgentEntry(l));
  assert(!npm::exists(l.plugins+"/NpmManager"));
  assert(npm::read(npm::agentEntryDir(l)+"/libNpmManagerAgent.so")==std::string("ELF\0X",5));
  assert(npmcompanion::agentAutostart(l,installed));

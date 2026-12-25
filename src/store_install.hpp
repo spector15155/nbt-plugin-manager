@@ -316,15 +316,13 @@ public:
             need(fileRename(tx+"/new-plugin",plugin)==0,"PM029","Cannot publish complete plugin directory");
             if(fresh)need(fileRename(tx+"/new-helper",l.state)==0,"PM029","Cannot publish helper directory");
             else for(unsigned i=5;i<9;++i)need(fileRename(tx+"/new-helper/"+storeNames[i],installed(i))==0,"PM029","Cannot publish paired helper");
-            // The Store grant belongs to the old build, but the independent
-            // agent setting must still have its HMI entry after an upgrade.
-            if(sharedAgentEntry(l) || (!fresh && hadAutostart[0])){
+            if(!fresh && hadAutostart[0]){
                 std::string data=read(installed(1),4096);
                 const std::string no="<autoStart>no</autoStart>";
                 need(shaBytes(data)==storeHashes[1] && data.find(no)!=std::string::npos,"PM029","Unexpected staged manifest");
                 data.replace(data.find(no),no.size(),"<autoStart>yes</autoStart>");
-                writeNew(tx+"/agent-entry",data,0644);
-                need(fileRename(tx+"/agent-entry",installed(1))==0,"PM029","Cannot restore agent startup entry");
+                writeNew(tx+"/store-entry",data,0644);
+                need(fileRename(tx+"/store-entry",installed(1))==0,"PM029","Cannot restore Store autostart");
             }
             sync();need(matchesNew(),"PM029","Installed store verification failed");mountApp(false);
         }catch(...){try{mountApp(false);}catch(...){}throw;}

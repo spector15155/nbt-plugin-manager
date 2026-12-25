@@ -36,7 +36,6 @@ int main(int argc,char** argv){
    npm::StoreInstall task(layout,std::string(32,'a'),123,&inactive);task.begin();task.beforeUnload();task.afterUnload();task.handoff();return 0;
   }
   npm::StoreLifecycle task(layout,argv[3],123,&inactive);
-  if(mode=="agent-on"||mode=="agent-off"){task.agentEntry(mode=="agent-on");return 0;}
   if(mode=="check-removal"){task.checkRemoval();return 0;}
   if(mode=="remove"||mode=="mapped")task.remove();else std::cout<<task.setAutostart(mode=="enable")<<"\n";
   return 0;
@@ -87,21 +86,17 @@ class StoreLifecycleTests(unittest.TestCase):
         def verify(store,agent):
             self.assertEqual(self.invoke(root,'autostart-status')[1].splitlines()[2],'on' if store else 'off')
             self.assertEqual(marker.exists(),agent)
-            self.assertEqual(b'<autoStart>yes</autoStart>' in manifest.read_bytes(),store or agent)
+            self.assertEqual(b'<autoStart>yes</autoStart>' in manifest.read_bytes(),store)
         verify(False,False)
-        self.invoke(root,'agent-on')
         marker.touch()
         verify(False,True)
         self.invoke(root,'enable')
         verify(True,True)
-        self.invoke(root,'agent-off')
         marker.unlink()
         verify(True,False)
-        self.invoke(root,'agent-on')
         marker.touch()
         self.invoke(root,'disable')
         verify(False,True)
-        self.invoke(root,'agent-off')
         marker.unlink()
         verify(False,False)
 
@@ -182,7 +177,7 @@ class StoreLifecycleTests(unittest.TestCase):
         marker.touch()
         self.invoke(root,'reinstall')
         manifest=root/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest'
-        self.assertIn(b'<autoStart>yes</autoStart>', manifest.read_bytes())
+        self.assertIn(b'<autoStart>no</autoStart>', manifest.read_bytes())
         self.assertEqual(self.invoke(root,'autostart-status')[1].splitlines()[2],'off')
         self.assertTrue(marker.exists())
 
@@ -190,6 +185,18 @@ class StoreLifecycleTests(unittest.TestCase):
         path=ROOT/'build/ui-preview/recent-manager.zip'
         if not path.is_file():self.skipTest('Exact 0.1.7 kit required')
         with zipfile.ZipFile(path) as z:kit={n:z.read(n) for n in z.namelist()}
+        self.check_upgrade_autostart(kit)
+
+    def test_upgrade_from_stable_014_preserves_store_setting(self):
+        import io
+        path=ROOT/'dist/v0.1.14/components.zip'
+        if not path.is_file():self.skipTest('Stable 0.1.14 release assets required')
+        with zipfile.ZipFile(path) as assets:
+            with zipfile.ZipFile(io.BytesIO(assets.read('store/manager.zip'))) as z:
+                kit={n:z.read(n) for n in z.namelist()}
+        self.check_upgrade_autostart(kit)
+
+    def check_upgrade_autostart(self,kit):
         root=fixtures.StoreInstallTests.fixture(self,kit=kit)
         settings=root/'var/opt/nbtpm';fp=(settings/'hmi-attempt').read_text().strip()
         grant='NBTPM-STORE-AUTOSTART-1\n'+fp+'\n'+hashlib.sha256(kit['libNpmManager.so']).hexdigest()+'\n'+hashlib.sha256(kit['NpmManager.manifest']).hexdigest()+'\n'+'b'*32+'\n'

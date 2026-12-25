@@ -7,7 +7,6 @@
 #include "start_guard.hpp"
 #include "../src/ui_catalog.hpp"
 #include "reader_spawn.hpp"
-#include "agent_start.hpp"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -69,7 +68,9 @@ void listMessage(text::Id label,const std::string& detail=std::string()){
     property(13,3,!detail.empty());
 }
 unsigned selected=0,rowSlots[npm::uicatalog::MaxRows];
-bool catalogReady=false,readerAttempted=false;
+bool catalogReady=false,listVisible=false,detailVisible=false;
+bool refreshRequested=false;
+const char* const dirtyCatalog="/dev/shmem/nbtpm-catalog-dirty";
 pid_t controlChild=0;bool controlPending=false,controlEnable=false,controlAutostart=false;unsigned controlIndex=0;uint64_t controlDeadline=0;
 text::Id lastControlText=text::None;
 std::string lastControlCode;
@@ -124,14 +125,28 @@ void renderList(){
     if(catalog.omitted)omitted<<"+"<<catalog.omitted;
     listMessage(catalog.omitted?text::PluginsOmitted:text::None,omitted.str());
 }
+void renderDetail(unsigned index);
 void render(const npm::uicatalog::Catalog& value){
     npm::need(value.rows.size()<=npm::uicatalog::MaxRows,"PM028","Too many UI rows");
     for(size_t i=0;i<value.rows.size();++i)npm::need(npm::uicatalog::visible(value.rows[i]),"PM028","Protected plugin cannot have a settings page");
+    const bool hadDetail=catalogReady && selected<catalog.rows.size();
+    npm::uicatalog::Row previous;
+    if(hadDetail)previous=catalog.rows[selected];
     catalog=value;catalogReady=true;renderList();
+    if(!hadDetail)return;
+    lastControlText=text::None;
+    for(unsigned i=0;i<catalog.rows.size();++i){
+        if(catalog.rows[i].id==previous.id && catalog.rows[i].source==previous.source){
+            renderDetail(i);return;
+        }
+    }
+    selected=npm::uicatalog::MaxRows;
+    property(72,3,false);property(73,3,false);property(77,3,false);
+    property(70,3,false);property(71,3,false);property(78,3,false);property(79,3,false);
+    detailMessage(text::SettingsUnknown);
 }
-bool openRow(void* slot,const bmw::Parcel&) try {
-    if(!app || !catalogReady || failed || !slot)return false;
-    unsigned index=*static_cast<unsigned*>(slot);if(index>=catalog.rows.size())return false;
+void renderDetail(unsigned index){
+    property(71,3,true);property(78,3,true);
     selected=index;const npm::uicatalog::Row& row=catalog.rows[index];app->updateModel(40,npm::uicatalog::name(row));
     const bool known=row.version!="unknown",lastRun=lastRunVersion(row);
     app->updateModel(47,bmw::TextID(lastRun?text::LastRun:known?text::Version:text::VersionUnknown));
@@ -143,11 +158,17 @@ bool openRow(void* slot,const bmw::Parcel&) try {
     settingsAvailability();
     if(selected==controlIndex && lastControlText!=text::None)detailMessage(lastControlText,lastControlCode);
     else detailMessage(row.kind==0?text::AdoptHint:row.enabled==2||row.autostart==2?text::SettingsUnknown:text::None);
+}
+bool openRow(void* slot,const bmw::Parcel&) try {
+    if(!app || !catalogReady || failed || !slot)return false;
+    unsigned index=*static_cast<unsigned*>(slot);if(index>=catalog.rows.size())return false;
+    renderDetail(index);
     app->triggerEvent(50);return true;
 }catch(...){callbackFailed();return false;}
 bool refresh() {
-    if(child>0 || readerPending || failed || readerAttempted)return false;
-    readerAttempted=true;
+    if(child>0 || readerPending || controlPending || controlChild>0 || failed)return false;
+    refreshRequested=false;
+    unlink(dirtyCatalog);
     std::string log = settings.file("manager.log");
     npm::path(log);
     int flags=O_WRONLY|O_CREAT|O_APPEND|O_NONBLOCK;
@@ -238,7 +259,10 @@ void poll(void*) try {
         }
     }
     if(controlPending){uint64_t now=monotonic();if(!now || now>=controlDeadline){controlPending=false;controlMessage(text::RequestTimeout);}}
-    if(!readerPending && !controlPending && !controlChild){polling=false;return;}
+    if(!readerPending && !child && !controlPending && !controlChild){
+        if(failed || (!listVisible && !detailVisible)){polling=false;return;}
+        if(refreshRequested || access(dirtyCatalog,F_OK)==0)refresh();
+    }
     app->post(reinterpret_cast<bmw::Runnable*>(&runner), 750);
 } catch (...) { callbackFailed(); }
 bool adopt(void*,const bmw::Parcel& parcel) try {
@@ -268,19 +292,28 @@ bool applyToggle(bool enabledControl,const bmw::Parcel&) try {
         close(fd);
         npm::need(rc==0 && controlChild>0,"PM028",std::string("Cannot start plugin action: ")+strerror(rc));
         controlEnable=turnOn;controlAutostart=!enabledControl;controlIndex=selected;
-        controlPending=true;controlDeadline=monotonic()+25000000000ULL;polling=true;
+        controlPending=true;controlDeadline=monotonic()+25000000000ULL;
         settingsAvailability();
         controlMessage(controlAutostart?text::AutostartPending:controlEnable?text::LoadPending:text::UnloadPending);
-        app->post(reinterpret_cast<bmw::Runnable*>(&runner),750);return true;
+        if(!polling){polling=true;app->post(reinterpret_cast<bmw::Runnable*>(&runner),750);}return true;
     }catch(const std::exception& e){controlIndex=selected;controlMessage(enabledControl?text::RequestFailed:autostartError(e.what()),errorCode(e.what()));return false;}
 }catch(...){callbackFailed();return false;}
 bool toggleEnabled(void*,const bmw::Parcel& parcel){return applyToggle(true,parcel);}
 bool toggleAutostart(void*,const bmw::Parcel& parcel){return applyToggle(false,parcel);}
 __attribute__((unused)) bool unavailable(void*,const bmw::Parcel&) try {return false;}catch(...){return false;}
-bool focused(void*,const bmw::Parcel& p) try {bool on=false;p.readBool(on);if(on && polling && !failed)refresh();return true;}
+bool focused(void* state,const bmw::Parcel& p) try {
+    bool on=false;p.readBool(on);
+    bool visible=listVisible || detailVisible;
+    *static_cast<bool*>(state)=on;
+    if(on && !visible && app && !failed && catalogReady){
+        refreshRequested=true;
+        if(!polling){polling=true;app->post(reinterpret_cast<bmw::Runnable*>(&runner),100);}
+    }
+    return true;
+}
 catch(...){callbackFailed();return false;}
 bool init(bmw::PluginApp* self) try {
-    polling = false;
+    polling=false;listVisible=false;detailVisible=false;catalogReady=false;selected=npm::uicatalog::MaxRows;
     if (failed || !self->onInit()) { failed = true; return false; }
     void** base = reinterpret_cast<void**>(dlsym(RTLD_DEFAULT, "_ZTVN3bmw8RunnableE"));
     if (!base) { failed = true; listMessage(text::HmiUnavailable,"PM002"); return false; }
@@ -288,7 +321,8 @@ bool init(bmw::PluginApp* self) try {
     bmw::ActionDelegate autostartAction;autostartAction.object=self;autostartAction.stub=&toggleAutostart;self->addHandler(131,autostartAction);
     bmw::ActionDelegate adoptAction;adoptAction.object=self;adoptAction.stub=&adopt;self->addHandler(132,adoptAction);
     for(unsigned i=0;i<npm::uicatalog::MaxRows;++i){rowSlots[i]=i;bmw::ActionDelegate row;row.object=&rowSlots[i];row.stub=&openRow;self->addHandler(320+i,row);}
-    bmw::ActionDelegate focus;focus.object=self;focus.stub=&focused;self->addHandler(10,1,focus);
+    bmw::ActionDelegate focus;focus.object=&listVisible;focus.stub=&focused;self->addHandler(10,1,focus);
+    focus.object=&detailVisible;self->addHandler(14,1,focus);
     memcpy(runnerVtable, base, sizeof(runnerVtable)); runnerVtable[2] = (void*)&noop;
     runnerVtable[3] = (void*)&noop; runnerVtable[4] = (void*)&poll; runner.vptr = runnerVtable + 2;
     polling = true;
@@ -306,25 +340,7 @@ bmw::PluginApp* create(bmw::IDispatcher& d, const char* name, const bmw::Bundle&
     try {
     if (app || failed) return NULL;
     // Must precede the BMW constructor and every vtable read/write.
-    // A boot with only the agent enabled must not construct the Store UI.
-    // An explicit Store launch still consumes the regular one-shot arm.
-    try {
-        const npm::Layout layout;
-        if(!npm::exists(layout.settingsRoot.file("store-autostart")) &&
-           !npm::exists(layout.settingsRoot.file("hmi-arm")) &&
-           npm::exists(layout.root+"/fs/sda1/opt/nbtpm-bt/autostart")){
-            if(!npm::exists(layout.plugins+"/NpmManagerAgent/NpmManagerAgent.manifest") &&
-               !npm::exists(layout.settingsRoot.file("volume-uncertain")) &&
-               !npm::exists(layout.settingsRoot.file("hmi-disabled")) &&
-               npmApprovedHmiProfile(npm::storeJournalIdentity(layout)) &&
-               npm::read(layout.plugins+"/NpmManager/NpmManager.manifest",4096).find("<autoStart>yes</autoStart>")!=std::string::npos)
-                npmagent::startWithStore();
-            return NULL;
-        }
-    }catch(...){return NULL;}
     if (!npmguard::allowed()) return NULL;
-    if(access("/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManagerAgent/NpmManagerAgent.manifest",F_OK)!=0)
-        npmagent::startWithStore(); // Legacy agent, before migration.
     const char* required[] = { "_ZTVN3bmw8RunnableE", "_ZN3bmw9PluginApp11updateModelEjPKc",
         "_ZN3bmw9PluginApp6onInitEv", "_ZN3bmw9PluginApp12triggerEventEj", "_ZN3bmw9PluginApp10onFinalizeEv",
         "_ZN3bmw9PluginApp11updateModelEjb", "_ZN3bmw9PluginApp11updateModelEjRKNS_7ImageIDE",

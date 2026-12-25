@@ -193,23 +193,10 @@ inline void publishAgentEntry(const npm::Layout& l,bool enabled){
     const std::string blob((const char*)agentEntryBlob,sizeof(agentEntryBlob));
     if(npm::independentAgentEntry(l)){
         const std::string installed=npm::sha(dir+lib);
-        // The same helper was shipped in kits 0.1.10 through 0.1.13.
-        const bool legacy=installed=="49fddc8ca233cfbec8c19b539c9707f2fabc3a28aaea42af6a85518f4304f3d0";
-        npm::need(npm::entries(dir).size()==2 && (installed==startupDigest() || legacy),
+        npm::need(npm::entries(dir).size()==2 && installed==startupDigest(),
                   "BT011","Bluetooth startup module changed; files retained");
-        if(enabled && installed==startupDigest())return;
+        if(enabled)return;
         EntryMount mount(l);
-        if(enabled){
-            const std::string tmp=npm::parent(base)+"/nbtpm-agent-entry-"+startupDigest().substr(0,16)+".new";
-            npm::path(tmp,true);
-            npm::need(!npm::exists(tmp),"BT011","Previous startup module staging file retained");
-            npm::writeNew(tmp,blob,0755);
-            try{
-                npm::need(npm::sha(tmp)==startupDigest() && npm::sha(dir+lib)==installed &&
-                          npm::fileRename(tmp,dir+lib)==0,"BT011","Cannot replace Bluetooth startup module");
-            }catch(...){unlink(tmp.c_str());throw;}
-            sync();mount.finish();return;
-        }
         npm::need(unlink((dir+xml).c_str())==0 && unlink((dir+lib).c_str())==0 && rmdir(dir.c_str())==0,
                   "BT011","Cannot remove Bluetooth startup module");
         sync();mount.finish();return;

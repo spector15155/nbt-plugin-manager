@@ -128,7 +128,7 @@ std::string agentInformation(const npm::Layout& layout,const npmcompanion::Agent
         std::string manifest=npm::read(npm::fixedStorePath(layout,1),4096);
         bool flag=manifest.find("<autoStart>yes</autoStart>")!=std::string::npos;
         std::string path=layout.settingsRoot.file("store-autostart");
-        if(!npm::exists(path) && (!flag || npmcompanion::agentAutostart(layout,c)))storeAuto="off";
+        if(!npm::exists(path) && !flag)storeAuto="off";
         if(flag && npm::exists(path)){
             const char* const* files=npm::storeHashesForKit(storeKit);
             std::string key="NBTPM-STORE-AUTOSTART-1\n"+npm::storeJournalIdentity(layout)+"\n"+files[0]+"\n"+files[1]+"\n";
@@ -178,6 +178,11 @@ public:
             }
         }
         out.mutations=(out.mapping==0 || (out.mapping==1 && !out.storeDigest.empty())) && (persistent || out.seconds>0);return out;
+    }
+    // A single RAM marker coalesces changes while the Store is hidden.
+    void notifyCatalog(){
+        int fd=open("/dev/shmem/nbtpm-catalog-dirty",O_WRONLY|O_CREAT|O_EXCL,0600);
+        if(fd>=0)close(fd);
     }
     npm::uicatalog::Catalog inventory(){return npm::uicatalog::collect(layout);}
     std::string applyAction(const std::string& op,const std::string& kit,const std::string& action,unsigned source,const std::string& id,const std::string& version){
@@ -248,6 +253,7 @@ public:
             return "Store stopped.";
         }
         if(remove)return "Store removed. Bluetooth agent kept.";
+        if(!store)notifyCatalog();
         if(action=="remove")return "Plugin removed.";
         if(store)return disable?"Store autostart off.":"Store autostart on.";
         if(action=="start" || action=="stop")return action=="start"?"HMI accepted start.":"HMI accepted stop.";
@@ -283,6 +289,7 @@ public:
         if(offer.kind=="store") return npmcompanion::commitStore(offer,archive);
         if(offer.kind=="nbtpkg"){
             std::string result=npmcompanion::commitNbtpkg(offer,archive);
+            notifyCatalog();
             if(persistent && offer.app=="aa-tile")scheduleTile(layout);
             return result;
         }
@@ -646,10 +653,6 @@ int main(int argc,char** argv){
             if(firstBoot || retryBoot){
                 for(unsigned i=0;i<150 && !stopped;++i)usleep(100000);
                 if(stopped || !npmcompanion::agentAutostart(l,c) || npm::exists(l.root+"/dev/shmem/nbtpm-bt-stopped"))return 0;
-            }
-            if(!stopped && npmcompanion::agentAutostart(l,c)){
-                try{if(!npmcompanion::startupReady(l,c))npmcompanion::setAgentAutostart(l,true);}
-                catch(const std::exception& e){fprintf(stderr,"Startup migration deferred: %s\n",e.what());}
             }
             if(argc==4)usleep(700000);
             if(!stopped && argc==3)scheduleTile(l);

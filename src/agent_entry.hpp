@@ -22,8 +22,5 @@ inline bool independentAgentEntry(const Layout& l){
          "BT011","Unexpected Bluetooth startup module");
     return true;
 }
-inline bool sharedAgentEntry(const Layout& l){
-    return exists(l.root+"/fs/sda1/opt/nbtpm-bt/autostart") && !independentAgentEntry(l);
-}
 }
 #endif
