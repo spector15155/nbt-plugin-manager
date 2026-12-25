@@ -75,7 +75,8 @@ class GapLongIdleTest(unittest.TestCase):
         self.assertNotIn("nextPresencePoll",gap)
         self.assertIn("c->notify(kInfDeviceListChanged)",gap)
         self.assertNotIn("retryUntil",gap)
-        self.assertNotIn("singleStoreTarget(",gap)
+        self.assertIn("singleStoreTarget(connected,dialAddress)",gap)
+        self.assertIn("singleStoreTarget(phones,dialAddress)",gap)
         self.assertIn("!persistent && gap.nextCandidate",agent)
         self.assertIn("guard.storeOnly=persistent",agent)
         self.assertIn("advertisedStore(payload,len,dialAddress)",gap)
@@ -89,4 +90,41 @@ class GapLongIdleTest(unittest.TestCase):
             driver.write_text(DRIVER)
             target=Path(work)/'test'
             subprocess.run(['g++','-std=c++98','-Wall','-Werror','-pthread','-I',str(ROOT/'companion'),str(driver),'-o',str(target)],check=True)
+            subprocess.run([str(target)],check=True,timeout=10)
+
+    def test_named_callback_requires_same_single_phone(self):
+        source=r"""
+#include "gap_service.cpp"
+#include <cassert>
+using namespace npm_companion;
+int main(){
+    const char* mac="AA:BB:CC:DD:EE:FF";
+    for(unsigned count=1;count<=2;++count){
+        GapService::Impl gap;
+        SeenPhone phone;phone.address=mac;phone.connection=2;
+        gap.connected.push_back(phone);
+        gap.inspectServices(gap.connected,1);
+        gap.finishServiceLookup("",2);
+        assert(gap.requireSolePeer && gap.dialService==kStoreServiceName);
+        assert(gap.knockUntil>2);
+        gap.dialPhase=GapService::Impl::DialDevices;gap.dialBusy=true;
+        std::vector<uint8_t> v;
+        Client::putU32(v,0);Client::putU32(v,0);Client::putU32(v,count);
+        Client::putString(v,mac);
+        if(count==2)Client::putString(v,"11:22:33:44:55:66");
+        Client::putU32(v,0);
+        Client::putU32(v,count);for(unsigned i=0;i<count;++i)Client::putU32(v,7);
+        Client::putU32(v,count);for(unsigned i=0;i<count;++i)Client::putU32(v,2);
+        assert(gap.onCarMessage(0x200,kRspDeviceListGet,&v[0],v.size()));
+        assert((gap.dialPhase==GapService::Impl::DialConnect)==(count==1));
+        gap.inspectServices(gap.connected,3);gap.finishServiceLookup("",4);
+        assert(!gap.requireSolePeer);
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as work:
+            driver=Path(work)/'callback.cpp'
+            driver.write_text(source)
+            target=Path(work)/'callback'
+            subprocess.run(['g++','-std=c++98','-fno-access-control','-pthread','-I',str(ROOT/'companion'),str(driver),'-ldl','-o',str(target)],check=True)
             subprocess.run([str(target)],check=True,timeout=10)

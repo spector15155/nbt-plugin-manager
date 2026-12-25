@@ -201,8 +201,8 @@ struct GapService::Impl {
     std::string dialAddress,dialService;
     std::vector<SeenPhone> connected,lookupPhones;
     size_t phoneIndex;
-    bool initialDiscovery,storeOnly;
-    std::string queuedPeer;
+    bool initialDiscovery,storeOnly,requireSolePeer;
+    std::string queuedPeer,namedAttempt;
     uint64_t queuedUntil;
     GapWake wake;
     uint64_t dialNotBefore, knockUntil, nextDial;
@@ -210,7 +210,7 @@ struct GapService::Impl {
     uint64_t retryAt;
     bool dialHanded, dialBusy;
     Impl() : client(NULL), registered(false), registrationAttempted(false), registrationComplete(false),
-        deregisterDone(false), deregisterError(0xffffffffu), dialPhase(DialIdle), phoneIndex(0), initialDiscovery(true), storeOnly(false), queuedUntil(0), dialNotBefore(0), knockUntil(0),
+        deregisterDone(false), deregisterError(0xffffffffu), dialPhase(DialIdle), phoneIndex(0), initialDiscovery(true), storeOnly(false), requireSolePeer(false), queuedUntil(0), dialNotBefore(0), knockUntil(0),
         nextDial(0), retryAt(0), dialHanded(false), dialBusy(false) {
         pthread_mutex_init(&mutex, NULL);
     }
@@ -225,7 +225,7 @@ struct GapService::Impl {
             queuedPeer=peer;queuedUntil=now+12000;
             return;
         }
-        retryAt=0;initialDiscovery=false;
+        retryAt=0;initialDiscovery=false;requireSolePeer=false;
         dialAddress=peer;dialService=kStoreServiceName;
         dialNotBefore=std::max(now+700,nextDial);
         knockUntil=dialNotBefore+kKnockWindowMs;
@@ -242,7 +242,11 @@ struct GapService::Impl {
 
     void finishServiceLookup(const std::string& token,uint64_t now){
         dialBusy=false;dialNotBefore=0;
-        dialService=token;
+        // Some GAP stacks omit custom SDP records even while the Android
+        // listener is published. Only try the dedicated name once per link.
+        requireSolePeer=token.empty() && queuedPeer.empty() && namedAttempt!=dialAddress && singleStoreTarget(connected,dialAddress);
+        dialService=requireSolePeer?kStoreServiceName:token;
+        if(requireSolePeer)printf("[GapService] Store not listed; checking sole paired phone before named callback\n");
         if(!dialService.empty()){
             // Confirm the candidate is still paired and connected before dialing.
             dialPhase=DialIdle;
@@ -260,13 +264,15 @@ struct GapService::Impl {
             if((!registered && state.state()!=DialReady) || dialBusy || dialHanded || knockUntil || dialPhase!=DialIdle)return false;
             std::vector<SeenPhone> phones;
             if(!parsePhones(payload,len,false,&phones))return false;
-            bool changed=phones.size()!=connected.size();
-            for(size_t i=0;!changed && i<phones.size();++i)
-                changed=!isConnectedPhone(connected,phones[i].address);
-            if(changed){
+            if(!isConnectedPhone(phones,namedAttempt))namedAttempt.clear();
+            {
                 std::vector<SeenPhone> added;
-                for(size_t i=0;i<phones.size();++i)
-                    if(!isConnectedPhone(connected,phones[i].address))added.push_back(phones[i]);
+                for(size_t i=0;i<phones.size();++i){
+                    bool same=false;
+                    for(size_t j=0;j<connected.size();++j)
+                        if(phones[i].address==connected[j].address && phones[i].connection==connected[j].connection)same=true;
+                    if(!same)added.push_back(phones[i]);
+                }
                 connected=phones;
                 if(!added.empty()){
                     initialDiscovery=false;
@@ -291,9 +297,12 @@ struct GapService::Impl {
             }
             // Revalidate the target against a fresh device list.
             bool discovery=dialAddress.empty();
-            if(parsed)connected=phones;
+            if(parsed){connected=phones;if(!isConnectedPhone(phones,namedAttempt))namedAttempt.clear();}
             if(parsed && retryAt && !isConnectedPhone(phones,returnPeer))retryAt=0;
-            bool eligible=parsed && !dialAddress.empty() && isConnectedPhone(phones,dialAddress);
+            bool eligible=parsed && !dialAddress.empty() && isConnectedPhone(phones,dialAddress) &&
+                          (!requireSolePeer || singleStoreTarget(phones,dialAddress));
+            if(eligible && requireSolePeer)namedAttempt=dialAddress;
+            requireSolePeer=false;
 
             dialBusy=false;
             dialPhase=eligible?DialConnect:DialIdle;
@@ -335,7 +344,7 @@ struct GapService::Impl {
             self->registered=false;
             self->initialDiscovery=true;
             self->connected.clear();
-            self->queuedPeer.clear();self->retryAt=0;
+            self->queuedPeer.clear();self->retryAt=0;self->requireSolePeer=false;
             if(!self->dialHanded){
                 self->dialPhase=DialIdle;self->dialBusy=false;self->knockUntil=0;
             }
@@ -615,7 +624,7 @@ void GapService::releaseCarLink(bool authenticated) {
     pthread_mutex_lock(&impl_->mutex);
 
     impl_->dialHanded = false;
-    impl_->queuedPeer.clear();impl_->retryAt=0;
+    impl_->queuedPeer.clear();impl_->retryAt=0;impl_->requireSolePeer=false;
     impl_->dialBusy = false;
     impl_->dialPhase = Impl::DialIdle;
     impl_->knockUntil = 0;
