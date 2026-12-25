@@ -403,7 +403,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         client=npmcompanion::agentPrivate(npmcompanion::agentHome(layout)+"/client.pem");certificate=npmcompanion::agentPrivate(npmcompanion::agentHome(layout)+"/server.pem");key=npmcompanion::agentPrivate(npmcompanion::agentHome(layout)+"/server.key");
     }else{client=ramRead(prefix+"-client.pem",32768);npm::need(nbt_companion::CreateServerIdentity(certificate,key,error),"BT010","Cannot create secure identity: "+error);}
     ramText(prefix+"-server.pem",certificate,persistent && npm::exists(prefix+"-server.pem"));
-    npm_companion::GapService gap;npm_companion::StartGuard guard;guard.nbtAadAbsent=true;
+    npm_companion::GapService gap;npm_companion::StartGuard guard;guard.nbtAadAbsent=true;guard.storeOnly=persistent;
     wakeFd=gap.wakeDescriptor();
     npm::need(gap.start(guard),"BT010",gap.lastError());uint64_t expires=persistent?~uint64_t(0):npmcompanion::nowMs()+ttl*1000ULL,readyDeadline=npmcompanion::nowMs()+15000;
     while(!gap.registered() && !stopped && npmcompanion::nowMs()<readyDeadline){
@@ -428,7 +428,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
       if(persistent)trimInstalledLog();
       while(!stopped && npmcompanion::nowMs()<expires){
         uint64_t now=npmcompanion::nowMs();
-        if((!outboundOnly && gap.nextCandidate(candidate,0)) || gap.pollCarLink(candidate)){found=true;break;}
+        if((!persistent && gap.nextCandidate(candidate,0)) || gap.pollCarLink(candidate)){found=true;break;}
         npm::need(gap.state()!=npm_companion::Failed,"BT010",gap.lastError());
         if(!stopped)gap.waitForWork(persistent?-1:int(std::min<uint64_t>(30000,expires>now?expires-now:0)));
       }
@@ -489,6 +489,10 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
                 }
             }
         }else if(connections<=8)fprintf(stderr,"companion TLS refused: %.300s\n",stream.LastError().c_str());
+        }catch(const std::exception& failure){
+            fprintf(stderr,"Bluetooth session ended: %.200s\n",failure.what());
+            if(!persistent){stream.Close();close(fd);throw;}
+            reconnect=false;
         }catch(...){stream.Close();close(fd);throw;}
         stream.Close();
         // The Bluetooth driver can invalidate the node when the phone hangs up.

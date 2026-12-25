@@ -10,9 +10,10 @@
 namespace npm_companion {
 
 struct StartGuard {
+    bool storeOnly;
     bool nbtAadAbsent;                 // retained for callers; Android Auto may keep running
     std::string expectedPhoneAddress;  // optional pinned MAC; empty captures the first exact-service Complete
-    StartGuard() : nbtAadAbsent(false) {}
+    StartGuard() : storeOnly(false), nbtAadAbsent(false) {}
 };
 
 struct RearmGuard {
