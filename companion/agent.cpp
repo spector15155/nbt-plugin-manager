@@ -423,6 +423,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
     if(persistent && !previousPeer.empty())gap.resumePeer(previousPeer);
     Backend runtime(fp,expires,persistent);npmcompanion::Inbox inbox(layout,session);npm_companion::Candidate candidate;
     unsigned connections=0;
+    bool greetingRetry=false;
     while(!stopped && npmcompanion::nowMs()<expires && (persistent || connections<8)){
       bool found=false;
       if(persistent)trimInstalledLog();
@@ -433,7 +434,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         if(!stopped)gap.waitForWork(persistent?-1:int(std::min<uint64_t>(30000,expires>now?expires-now:0)));
       }
       if(!found || stopped)break;
-      bool reconnect=false;
+      bool reconnect=false,retryGreeting=false;
       {
         const bool inbound=candidate.node.path!=npm_companion::kCarDialNode;
         struct stat before,opened;
@@ -457,6 +458,11 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         nbt_companion::TlsStream stream;
         std::string phoneCert=client,phonePin=pin;
         const bool ready=!persistent || (!candidate.address.empty() && exchangeIdentity(fd,certificate,session,phoneCert,phonePin));
+        // A callback queued during ENET installation may outlive its first
+        // greeting. Allow one fresh channel, never retry a rejected TLS key.
+        retryGreeting=persistent && !ready && !greetingRetry;
+        greetingRetry=retryGreeting;
+        if(!ready)fprintf(stderr,"Store greeting incomplete; retry=%d\n",int(retryGreeting));
         const bool authenticated=ready && stream.OpenServerPem(fd,certificate,key,
             phonePin==pin?client:phoneCert,phonePin,15000);
         // A registered service can still be unable to receive a phone knock.
@@ -500,6 +506,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
         if(close(fd)<0)fprintf(stderr,"Bluetooth channel close failed (errno=%d); releasing link\n",errno);
         if((!authenticated && !persistent) || stopped || npmcompanion::nowMs()>=expires)break;
       }
+      gap.releaseCarLink(reconnect);
       if(reconnect && outboundOnly && !stopped && pendingBinary.empty()){
           // CDSIConnection::start has no shutdown API. Replace the installed
           // process image after an authenticated outbound session, keeping
@@ -513,7 +520,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
               fprintf(stderr,"Cannot reopen Bluetooth service: %d\n",errno);
           }
       }
-      gap.releaseCarLink(reconnect);
+      if(retryGreeting && !stopped)gap.resumePeer(candidate.address);
       publish(session,persistent?0:unsigned((expires-npmcompanion::nowMs())/1000),"waiting",
               reconnect?"Car link closed; rechecking the connected phone":"Car link closed; waiting for another readiness signal",true);
     }
