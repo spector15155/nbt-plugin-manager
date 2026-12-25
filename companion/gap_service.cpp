@@ -39,7 +39,8 @@ bool parseAddressService(const uint8_t* p,uint32_t len,uint32_t id,
     if(id==kGapServiceRequest)read.str();
     address=read.str();
     service=read.str();
-    return read.ok() && read.left()==0 && !colonAddress(address).empty() && !service.empty();
+    // GAP versions may append metadata after the three required fields.
+    return read.ok() && !colonAddress(address).empty() && !service.empty();
 }
 
 bool deviceNodes(std::vector<NodeIdentity>& out, std::string& error) {
@@ -404,7 +405,13 @@ struct GapService::Impl {
             std::string address, service;
             if(parseAddressService(payload,len,id,address,service)){
                 uint64_t now=monotonicMs();
-                if(sameStoreService(service) && !colonAddress(address).empty()){
+                // A paired Android client may not see our custom SDP record.
+                // Observe a DUN request only. Do not register, accept, reject,
+                // read or change that profile. The return link is Store-only.
+                if(self->storeOnly && id==kGapServiceRequest && service=="DUN"){
+                    self->queueDial(address,now,"paired phone wake request");
+                    self->wake.notify();
+                }else if(sameStoreService(service) && !colonAddress(address).empty()){
                     if((self->storeOnly || self->state.state()==DialReady || id==kGapServiceRequestError) && (id==kGapServiceRequest || id==kGapServiceRequestComplete || id==kGapServiceRequestError))
                         self->queueDial(address,now,"store service request");
                     if(!self->storeOnly && self->state.state()!=DialReady && !self->state.event(id,address,service,now))

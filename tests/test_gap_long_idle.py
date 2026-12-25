@@ -99,6 +99,21 @@ class GapLongIdleTest(unittest.TestCase):
 using namespace npm_companion;
 int main(){
     const char* mac="AA:BB:CC:DD:EE:FF";
+    {
+        GapService::Impl state;
+        state.registered=true;state.storeOnly=true;state.initialDiscovery=false;
+        Client client;client.owner=&state;
+        const char* names[]={"HFP","A2DP","DUN"};
+        for(unsigned n=0;n<3;++n){
+            std::vector<uint8_t> v;
+            Client::putString(v,"paired");Client::putString(v,mac);Client::putString(v,names[n]);
+            Client::putU32(v,0);
+            GapService::Impl::data(&client,0x204,kGapServiceRequest,&v[0],v.size());
+            if(n<2)assert(!state.knockUntil);
+        }
+        assert(state.knockUntil && state.dialAddress==mac && state.dialService==kStoreServiceName);
+        assert(state.dialPhase==GapService::Impl::DialIdle && !state.dialBusy);
+    }
     for(unsigned count=1;count<=2;++count){
         GapService::Impl gap;
         SeenPhone phone;phone.address=mac;phone.connection=2;
