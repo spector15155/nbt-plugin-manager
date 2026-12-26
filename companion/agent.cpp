@@ -175,6 +175,11 @@ public:
                 try{npm::QnxProcess process(hmi[0]);npm::modules::Observation observation=npm::modules::inspect(process,hmi[0],s.st_dev,s.st_ino);
                     const char* present=npm::modules::presence(observation);out.mapping=!strcmp(present,"not_observed")?0:!strcmp(present,"present")?1:2;
                 }catch(const std::exception&){}
+            }else if(errno==ENOENT && lstat((layout.plugins+"/NpmManager").c_str(),&s)!=0 && errno==ENOENT &&
+                     lstat(layout.state.c_str(),&s)!=0 && errno==ENOENT &&
+                     lstat(layout.plugins.c_str(),&s)==0 && S_ISDIR(s.st_mode)){
+                // Fresh installation. The installer still verifies HMI mappings before publication.
+                out.mapping=0;
             }
         }
         out.mutations=(out.mapping==0 || (out.mapping==1 && !out.storeDigest.empty())) && (persistent || out.seconds>0);return out;

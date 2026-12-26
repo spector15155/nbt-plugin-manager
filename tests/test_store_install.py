@@ -113,6 +113,24 @@ class StoreInstallTests(unittest.TestCase):
     path=ROOT/'build/ui-preview/recent-manager.zip'
     if not path.is_file():self.skipTest('Exact 0.1.7 kit required')
     with zipfile.ZipFile(path) as z:return {n:z.read(n) for n in z.namelist()}
+ def test_bluetooth_release_upgrades(self):
+    import io
+    found=False
+    for release in ('0.1.14','0.1.20','0.2.0','0.2.1'):
+        archive=ROOT/'dist'/('v'+release)/'components.zip'
+        if not archive.is_file():continue
+        with self.subTest(release=release):
+            with zipfile.ZipFile(archive) as outer, zipfile.ZipFile(io.BytesIO(outer.read('store/manager.zip'))) as z:
+                kit={n:z.read(n) for n in z.namelist()}
+            if kit==self.new:continue
+            found=True
+            root=self.fixture(kit=kit)
+            settings,history,intent=self.completed_installation(root,kit)
+            self.run_install(root,'review-only')
+            self.run_install(root)
+            self.assertEqual((history/'completed-install-attempt').read_text(),intent)
+            self.assertIn(self.digest,(settings/'store-install-attempt').read_text())
+    if not found:self.skipTest('Prior release archives unavailable')
  def test_delivered_018_kit_upgrades_without_removal(self):
     path=ROOT/'build/ui-preview/release-018-manager.zip'
     if not path.is_file():self.skipTest('Exact 0.1.8 kit required')

@@ -25,6 +25,9 @@ const char* const release0117StoreHashes[]={"eb4486b5529bff54735a633df3675e3138d
 const char* const release0119StoreHashes[]={"68b0eb058402718ce324cdec695867a79941486050590d284126cc244f2591f4","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094","25b54b9e47e877e54739827f581046d4f44a8447f53c7a4809055e9425f9a608","b506b0a9d964559443fa66698d6e135ef7ace1c7406522942fb867b6b2a7b166","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945","23b8dbe9c4f5fe6fd855583376ba893688d3f0291fd6331420dfb1e55ea091b3","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd","83acc5b2f641bb3c9b9a10dc1ae9abff08f5d60bcc8a7d133d0a5e699ecbb107","aa198a3dc788fea9337014021898f58c1107829f0c65e2a799cffdbd76816fd0"};
 const char* const release0120StoreHashes[]={"8144083a7739bafb5db2e9fc507bc15e008d38785c0fd1ccf24f79b7bd40e3d6","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094","25b54b9e47e877e54739827f581046d4f44a8447f53c7a4809055e9425f9a608","b506b0a9d964559443fa66698d6e135ef7ace1c7406522942fb867b6b2a7b166","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945","ec03cd9e1748cc653a615e05b4bba3e53e8f8e2779ed8a25520270b10ec52287","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd","83acc5b2f641bb3c9b9a10dc1ae9abff08f5d60bcc8a7d133d0a5e699ecbb107","936312201f7ccff9d790e487665bee65a186a14acdd523ee494dbc0912a11724"};
 const char* const release0121StoreHashes[]={"04841304e221ebbdfc5ba34d6fc96d09f19434968cc347effac0c57f96df2cd9","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094","25b54b9e47e877e54739827f581046d4f44a8447f53c7a4809055e9425f9a608","b506b0a9d964559443fa66698d6e135ef7ace1c7406522942fb867b6b2a7b166","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945","903195de2e2356e1cbaa363988a152d339505097701fd0e2a1e6c092dcdcd5e0","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd","83acc5b2f641bb3c9b9a10dc1ae9abff08f5d60bcc8a7d133d0a5e699ecbb107","82f7a646a5850e933c68373febf23a16b2d26ad71c21cc04ddc08fa8b440974a"};
+const char* const release0122StoreHashes[]={"69cf22fb16f7d6b2a8045e60ff01fd59cd129bfff905acd693d30e5b3483d4cd","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094","25b54b9e47e877e54739827f581046d4f44a8447f53c7a4809055e9425f9a608","b506b0a9d964559443fa66698d6e135ef7ace1c7406522942fb867b6b2a7b166","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945","903195de2e2356e1cbaa363988a152d339505097701fd0e2a1e6c092dcdcd5e0","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd","83acc5b2f641bb3c9b9a10dc1ae9abff08f5d60bcc8a7d133d0a5e699ecbb107","4257cff90624c836c495efdd13a9f32974a1385907b1b7cd3a701fea1b1c8853"};
+const char* const release0123StoreHashes[]={"9d84d5691ab0ea9c4f04eee860d66c07542261b7598818343cb00a5eb1c11352","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094","8095dfb9416efe3a4bf953f7ecf9f796989bf861e70eb95fad76fa5c4e8e678c","b506b0a9d964559443fa66698d6e135ef7ace1c7406522942fb867b6b2a7b166","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945","8a984bd1f1374b322e91f3caa27e29a5ae9694b77bc0e1e3f4615336e9677e0e","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd","83acc5b2f641bb3c9b9a10dc1ae9abff08f5d60bcc8a7d133d0a5e699ecbb107","3e661677246d6258219b7d26d781ace93b8b3335981f5007aa332becac83207b"};
+const char* const release0124StoreHashes[]={"6bc2354a26c4b690ca7986967d230e0b2dee82913a5eabd9814b7d82e8330c2e","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094","036413e0ad923842b11a72cf218d51774ebfa2ca42a527dfbdcba6e6b7311639","b506b0a9d964559443fa66698d6e135ef7ace1c7406522942fb867b6b2a7b166","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945","f6dc321db0211c1e2cd46b64a00522f69892379778e620eae2edb0f5a1ca1ebd","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd","83acc5b2f641bb3c9b9a10dc1ae9abff08f5d60bcc8a7d133d0a5e699ecbb107","114d6e60f7ee1465d3c82611350bafba86826e50c0127840589cdf3eb31e7d34"};
 inline const char* const* storeHashesForKit(const std::string& kit){
     if(kit==storeKitDigest)return storeHashes;
     if(kit==previousStoreHashes[8])return previousStoreHashes;
@@ -40,6 +43,9 @@ inline const char* const* storeHashesForKit(const std::string& kit){
     if(kit==release0119StoreHashes[8])return release0119StoreHashes;
     if(kit==release0120StoreHashes[8])return release0120StoreHashes;
     if(kit==release0121StoreHashes[8])return release0121StoreHashes;
+    if(kit==release0122StoreHashes[8])return release0122StoreHashes;
+    if(kit==release0123StoreHashes[8])return release0123StoreHashes;
+    if(kit==release0124StoreHashes[8])return release0124StoreHashes;
     if(kit==release0115StoreHashes[8])return release0115StoreHashes;
     if(kit==release0113StoreHashes[8])return release0113StoreHashes;
     need(false,"PM030","Unknown store kit");return 0;
@@ -49,7 +55,7 @@ inline std::string fixedStorePath(const Layout& l,unsigned i){
     return i<5?l.plugins+"/NpmManager/"+storeNames[i]:l.state+"/"+storeNames[i];
 }
 inline std::string verifiedStoreKit(const Layout& l){
-    bool old=true,recent=true,release018=true,release019=true,release0110=true,release0111=true,release0112=true,release0113=true,release0114=true,release0115=true,release0116=true,release0117=true,release0119=true,release0120=true,release0121=true,current=true;
+    bool old=true,recent=true,release018=true,release019=true,release0110=true,release0111=true,release0112=true,release0113=true,release0114=true,release0115=true,release0116=true,release0117=true,release0119=true,release0120=true,release0121=true,release0122=true,release0123=true,release0124=true,current=true;
     for(unsigned i=0;i<9;++i){
         std::string p=fixedStorePath(l,i);path(p);struct stat s=regular(p,2*1024*1024);
         need(s.st_uid==geteuid() && s.st_nlink==1 && !(s.st_mode&07022),"PM030","Unsafe store file");
@@ -65,11 +71,14 @@ inline std::string verifiedStoreKit(const Layout& l){
         release0119=release0119 && digest==release0119StoreHashes[i];
         release0120=release0120 && digest==release0120StoreHashes[i];
         release0121=release0121 && digest==release0121StoreHashes[i];
+        release0122=release0122 && digest==release0122StoreHashes[i];
+        release0123=release0123 && digest==release0123StoreHashes[i];
+        release0124=release0124 && digest==release0124StoreHashes[i];
         release0115=release0115 && digest==release0115StoreHashes[i];
         release0113=release0113 && digest==release0113StoreHashes[i];
         current=current && digest==storeHashes[i];
     }
-    need(old || recent || release018 || release019 || release0110 || release0111 || release0112 || release0113 || release0114 || release0115 || release0116 || release0117 || release0119 || release0120 || release0121 || current,"PM030","Store does not match a pinned old/new kit");
+    need(old || recent || release018 || release019 || release0110 || release0111 || release0112 || release0113 || release0114 || release0115 || release0116 || release0117 || release0119 || release0120 || release0121 || release0122 || release0123 || release0124 || current,"PM030","Store does not match a pinned old/new kit");
     if(current)return storeKitDigest;
     if(release0111)return release0111StoreHashes[8];
     if(release0112)return release0112StoreHashes[8];
@@ -79,6 +88,9 @@ inline std::string verifiedStoreKit(const Layout& l){
     if(release0119)return release0119StoreHashes[8];
     if(release0120)return release0120StoreHashes[8];
     if(release0121)return release0121StoreHashes[8];
+    if(release0122)return release0122StoreHashes[8];
+    if(release0123)return release0123StoreHashes[8];
+    if(release0124)return release0124StoreHashes[8];
     if(release0115)return release0115StoreHashes[8];
     if(release0113)return release0113StoreHashes[8];
     if(release0110)return release0110StoreHashes[8];
