@@ -208,12 +208,13 @@ struct GapService::Impl {
     uint64_t queuedUntil;
     GapWake wake;
     uint64_t dialNotBefore, knockUntil, nextDial;
-    std::string returnPeer;
+    std::string returnPeer,authenticatedPeer;
+    uint64_t serialCooldown;
     uint64_t retryAt;
     bool dialHanded, dialBusy;
     Impl() : client(NULL), registered(false), registrationAttempted(false), registrationComplete(false),
         deregisterDone(false), deregisterError(0xffffffffu), dialPhase(DialIdle), phoneIndex(0), initialDiscovery(true), storeOnly(false), requireSolePeer(false), advertisedOnly(false), queuedUntil(0), dialNotBefore(0), knockUntil(0),
-        nextDial(0), retryAt(0), dialHanded(false), dialBusy(false) {
+        nextDial(0), serialCooldown(0), retryAt(0), dialHanded(false), dialBusy(false) {
         pthread_mutex_init(&mutex, NULL);
     }
     ~Impl() { pthread_mutex_destroy(&mutex); }
@@ -264,10 +265,20 @@ struct GapService::Impl {
     void serialWake(const std::string& peer,uint64_t now){
         // SPP belongs to other applications too. Only look up the Store UUID
         // on the requesting connected phone. Never open its serial node.
-        if(!storeOnly || (!registered && state.state()!=DialReady) || dialHanded || dialBusy ||
-                dialPhase!=DialIdle || knockUntil || now<nextDial)return;
+        if(!storeOnly || (!registered && state.state()!=DialReady) || dialHanded)return;
         const std::string address=colonAddress(peer);
-        if(address.empty() || !isConnectedPhone(connected,address))return;
+        if(address.empty())return;
+        // The last authenticated phone can have a missing custom SDP record.
+        // Coalesce request/error events and let queueDial revalidate against
+        // a fresh paired device list, including during teardown or cooldown.
+        if(address==authenticatedPeer){
+            if(now<serialCooldown)return;
+            serialCooldown=now+kDialCooldownMs;
+            queueDial(address,now,"previous Store phone serial event");
+            return;
+        }
+        if(dialBusy || dialPhase!=DialIdle || knockUntil || now<nextDial ||
+                !isConnectedPhone(connected,address))return;
         SeenPhone phone;phone.address=address;phone.connection=2;
         inspectServices(std::vector<SeenPhone>(1,phone),now);
         advertisedOnly=true;
@@ -427,7 +438,9 @@ struct GapService::Impl {
                 if(self->storeOnly && id==kGapServiceRequest && service=="DUN"){
                     self->queueDial(address,now,"paired phone wake request");
                     self->wake.notify();
-                }else if(self->storeOnly && id==kGapServiceRequest && service=="SPP"){
+                }else if(self->storeOnly && service=="SPP" &&
+                        (id==kGapServiceRequest || (id==kGapServiceRequestError &&
+                         colonAddress(address)==self->authenticatedPeer))){
                     self->serialWake(address,now);
                     self->wake.notify();
                 }else if(sameStoreService(service) && !colonAddress(address).empty()){
@@ -635,11 +648,12 @@ void GapService::waitForWork(int maxMs) const {
     impl_->wake.wait(delay);
 }
 
-void GapService::resumePeer(const std::string& peer) {
+void GapService::resumePeer(const std::string& peer,bool authenticated) {
     std::string address=colonAddress(peer);
     if(address.empty())return;
     pthread_mutex_lock(&impl_->mutex);
     impl_->returnPeer=address;
+    if(authenticated)impl_->authenticatedPeer=address;
     impl_->retryAt=monotonicMs()+4000;
     impl_->initialDiscovery=false;
     pthread_mutex_unlock(&impl_->mutex);
@@ -652,6 +666,7 @@ void GapService::releaseCarLink(bool authenticated) {
     const bool owned=impl_->dialHanded;
     const std::string peer=impl_->dialAddress,service=impl_->dialService;
     Client* client=impl_->client;
+    if(authenticated && !peer.empty())impl_->authenticatedPeer=peer;
     impl_->dialHanded = false;
     impl_->queuedPeer.clear();impl_->retryAt=0;impl_->requireSolePeer=false;
     impl_->dialBusy = false;

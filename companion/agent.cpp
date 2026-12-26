@@ -420,7 +420,7 @@ int serve(const std::string& session,const std::string& pin,unsigned ttl,bool pe
     npm::need((gap.registered() || outboundOnly) && !stopped,"BT010","Bluetooth registration and outbound readiness unconfirmed");
     publish(session,ttl,"waiting",outboundOnly?"Outbound RFCOMM ready; waiting for the paired phone":"Waiting for the enrolled phone to signal readiness",persistent && npm::exists(prefix+"-status"));
     if(readyAtBoot)*readyAtBoot=true;
-    if(persistent && !previousPeer.empty())gap.resumePeer(previousPeer);
+    if(persistent && !previousPeer.empty())gap.resumePeer(previousPeer,true);
     Backend runtime(fp,expires,persistent);npmcompanion::Inbox inbox(layout,session);npm_companion::Candidate candidate;
     unsigned connections=0;
     bool greetingRetry=false;

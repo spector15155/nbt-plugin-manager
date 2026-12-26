@@ -126,6 +126,16 @@ int main(){
         state.serialWake(mac,6000);state.finishServiceLookup(kStoreServiceName,7000);
         assert(state.knockUntil && state.dialService==kStoreServiceName);
     }
+    {
+        GapService::Impl state;
+        state.registered=true;state.storeOnly=true;state.initialDiscovery=false;
+        state.authenticatedPeer=mac;state.nextDial=5000;
+        state.serialWake(mac,1500);
+        assert(state.knockUntil && state.dialNotBefore==5000 && state.dialService==kStoreServiceName);
+        state.serialWake(mac,1600);assert(state.queuedPeer.empty());
+        state.dialBusy=true;state.serialWake(mac,6000);
+        assert(state.queuedPeer==mac);
+    }
     for(unsigned count=1;count<=2;++count){
         GapService::Impl gap;
         SeenPhone phone;phone.address=mac;phone.connection=2;
