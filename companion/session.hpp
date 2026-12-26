@@ -51,7 +51,7 @@ public:
             case Inventory:{
                 in.end();npm::uicatalog::Catalog value=runtime.inventory();npm::need(value.rows.size()<=32 && value.omitted<=4096,"BT001","Inventory limit");
                 out.number(unsigned(value.rows.size()));out.number(value.omitted);
-                for(size_t i=0;i<value.rows.size();++i){const npm::uicatalog::Row& row=value.rows[i];npm::need(npm::uicatalog::visible(row),"BT001","Protected inventory row");out.text(row.id);out.text(row.version);out.number(row.enabled);out.number(row.autostart);out.number(row.kind);out.number(row.source);}break;
+                for(size_t i=0;i<value.rows.size();++i){const npm::uicatalog::Row& row=value.rows[i];npm::need(npm::uicatalog::visible(row),"BT001","Protected inventory row");out.text(row.id);out.text(row.version);out.number(row.enabled);out.number(row.autostart);out.number(row.kind==npm::uicatalog::NativePackage?4:row.kind);out.number(row.source);}break;
             }
             case Offer:{OfferData o=offer(in);in.end();out.number(inbox.begin(o));break;}
             case Chunk:{OfferData o=offer(in);unsigned offset=in.number();std::string bytes=in.bytes(MaxChunk);in.end();out.number(inbox.chunk(o,offset,bytes));break;}

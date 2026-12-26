@@ -40,12 +40,12 @@ def generate(out):
     E.SubElement(models,'raPreviewModel',id='13',modelType='StatePreview',previewState='10')
     # No on-screen Back on plugin details: iDrive controller / parentId handles return.
     for model,name in ((5,'LoadNow'),(6,'Autostart'),(7,'AddToManager'),
-                       (11,'ReadingPlugins'),(15,'InstalledPlugins'),(42,'Unmanaged'),(45,'AdoptHint'),
+                       (11,'InstalledPlugins'),(15,'InstalledPlugins'),(42,'Unmanaged'),(45,'AdoptHint'),
                        (47,'VersionUnknown'),(48,'UserPartition')):text_model(model,name)
     E.SubElement(models,'raDataModel',id='14')
     events=E.SubElement(app,'events');E.SubElement(events,'focusEvent',id='50',target='14')
     states=E.SubElement(app,'hmiStates');home=E.SubElement(states,'hmiState',id='10',text=texts['InstalledPlugins'][1],textModel='15')
-    components=E.SubElement(home,'components');E.SubElement(components,'label',id='12',model='11',text=texts['ReadingPlugins'][1])
+    components=E.SubElement(home,'components');properties(E.SubElement(components,'label',id='12',model='11'),p3=False)
     properties(E.SubElement(components,'label',id='13',model='14'),p3=False)
     for i in range(ROWS):
         E.SubElement(actions,'raAction',id=str(320+i))

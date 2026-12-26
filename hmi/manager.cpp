@@ -152,7 +152,7 @@ void renderDetail(unsigned index){
     app->updateModel(47,bmw::TextID(lastRun?text::LastRun:known?text::Version:text::VersionUnknown));
     if(known)app->updateModel(41,(lastRun?row.version.substr(9):row.version).c_str());
     property(70,3,known);
-    app->updateModel(42,bmw::TextID(row.kind==4?text::Adopted:row.kind==3?text::Managed:text::Unmanaged));
+    app->updateModel(42,bmw::TextID(row.kind==4?text::Adopted:(row.kind==3 || row.kind==npm::uicatalog::NativePackage)?text::Managed:text::Unmanaged));
     property(79,3,row.source==2);
     app->updateModel(5,bmw::TextID(row.enabled==1?text::StopNow:text::LoadNow));app->updateModel(44,row.autostart==1);
     settingsAvailability();
@@ -194,7 +194,7 @@ bool refresh() {
     readerTrace("spawn rc=%d (%s) child=%d loader=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib\n",rc,rc?strerror(rc):"ok",(int)child);
     if(rc!=0){readerTrace("PM010: plugin reader spawn failed (%d)\n",rc);finishReader();listMessage(text::ListUnavailable,"PM010");return false;}
     readerDeadline=now+20000000000ULL;readerPending=true;
-    listMessage(text::ReadingPlugins); return true;
+    return true;
 }
 void poll(void*) try {
     if (!app || !polling) return;
@@ -305,7 +305,7 @@ bool focused(void* state,const bmw::Parcel& p) try {
     bool on=false;p.readBool(on);
     bool visible=listVisible || detailVisible;
     *static_cast<bool*>(state)=on;
-    if(on && !visible && app && !failed && catalogReady){
+    if(on && !visible && app && !failed && !readerPending){
         refreshRequested=true;
         if(!polling){polling=true;app->post(reinterpret_cast<bmw::Runnable*>(&runner),100);}
     }
@@ -326,7 +326,7 @@ bool init(bmw::PluginApp* self) try {
     memcpy(runnerVtable, base, sizeof(runnerVtable)); runnerVtable[2] = (void*)&noop;
     runnerVtable[3] = (void*)&noop; runnerVtable[4] = (void*)&poll; runner.vptr = runnerVtable + 2;
     polling = true;
-    listMessage(text::ReadingPlugins);
+    listMessage(text::None);
     if (!refresh()) { polling = false; failed = true; return false; }
     self->post(reinterpret_cast<bmw::Runnable*>(&runner), 750);return true;
 } catch (...) { callbackFailed(); return false; }

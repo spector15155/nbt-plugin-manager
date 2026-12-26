@@ -6,6 +6,7 @@
 #include "ui_catalog.hpp"
 #ifdef __QNX__
 #include "qnx_process.hpp"
+#include "vehicle_speed.hpp"
 static void annotateRunning(npm::uicatalog::Catalog& catalog,unsigned pid){
     npm::QnxProcess process(pid);
     std::vector<npm::modules::Segment> maps=process.maps();
@@ -203,6 +204,9 @@ static void ui(const std::string& action, const std::string& parameter,const std
     atomicText(ram() + ".ticket", out.str()); status(c.id, p.summary, "Confirm within 30s, vehicle parked");
 }
 int main(int argc, char** argv) {
+#ifdef __QNX__
+    if(argc==2 && !strcmp(argv[1],"vehicle-speed"))vehicle_speed::run();
+#endif
     bool uiMode = false;
     try {
 #ifdef NBTPM_HOST

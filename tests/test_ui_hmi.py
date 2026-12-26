@@ -60,6 +60,9 @@ int main(int argc,char** argv){
     assert(adopt(0,requested));assert(catalog.rows[2].kind==4);assert(fixture::textIds[42]==text::Adopted);
     assert(fixture::textIds[47]==text::Version && fixture::strings[41]=="1.2.3");assert(!fixture::properties[7701]);
     assert(npm::read(settings.file("adopted-NpmUnknown"),128).find("NBTPM-ADOPT-1")==0);assert(!adopt(0,requested));
+    data.rows[2].kind=npm::uicatalog::NativePackage;
+    render(data);assert(fixture::textIds[42]==text::Managed);
+    assert(!fixture::properties[7703] && !fixture::properties[7701]);
     const char* hidden[]={"NpmManager","NpmManagerPreview","ActiveSeating","SecurityMenu"};
     for(unsigned i=0;i<4;++i){npm::uicatalog::Catalog denied;row.id=hidden[i];denied.rows.push_back(row);bool blocked=false;try{render(denied);}catch(const npm::Error&){blocked=true;}assert(blocked);}
     data.rows.clear();for(unsigned i=0;i<32;++i){row.id="NpmDemo";data.rows.push_back(row);}render(data);

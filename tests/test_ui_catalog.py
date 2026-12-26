@@ -131,7 +131,8 @@ class UiCatalogTests(unittest.TestCase):
         receipt=registry/hashlib.sha256(pkg.encode()).hexdigest()[:16]
         receipt.write_text('\n'.join(['NBTPM-NBTPKG-1',pkg,version,'a'*64,'b'*32,'${plugins}/'+name+'/'+name+'.manifest','']))
         receipt.chmod(0o600)
-        self.assertIn('0 '+name+' 1 0 0 '+version,self.collect())
+        self.assertIn('0 '+name+' 1 0 5 '+version,self.collect())
+        self.assertEqual(self.decode(self.collect()).returncode,0)
     self.plugin('NpmDemo',2)
     self.assertIn('2 NpmDemo 1 0 0 unknown',self.collect())
     receipt.chmod(0o666)

@@ -10,7 +10,9 @@
 extern char** environ;
 #endif
 namespace npm { namespace uicatalog {
-enum { MaxRows=32, MaxFrame=16384 };
+// Keep native package ownership separate from the legacy plan/perform registry.
+// Its manifest controls are the same as those of an adopted plugin on the wire.
+enum { MaxRows=32, MaxFrame=16384, NativePackage=5 };
 struct Row {
     std::string id, version;
     unsigned source, enabled, autostart, kind;
@@ -28,7 +30,7 @@ inline bool programId(const std::string& id){
 }
 inline bool visible(const Row& row){
     if(row.kind==2)return row.source==1 && row.enabled==2 && row.autostart==2 && programId(row.id);
-    return (row.source==0 || row.source==2) && thirdPartyId(row.id) && (row.kind==0 || row.kind==3 || row.kind==4);}
+    return (row.source==0 || row.source==2) && thirdPartyId(row.id) && (row.kind==0 || row.kind==3 || row.kind==4 || row.kind==NativePackage);}
 inline std::string adoptFileName(const std::string& id){need(thirdPartyId(id),"PM028","Unsafe plugin id");return std::string("adopted-")+id;}
 inline bool adopted(const SettingsRoot& settings,const std::string& id){
     std::string path=settings.file(adoptFileName(id));if(!exists(path))return false;
@@ -266,7 +268,10 @@ inline Catalog collect(const Layout& layout) {
                 row.autostart=startup(xml);
                 std::string dest=std::string(source==0?"${plugins}/":"${var_plugins}/")+id+"/"+id+".manifest";
                 PackageVersions::const_iterator pkg=versions.find(dest);
-                if(pkg!=versions.end())row.version=pkg->second;
+                if(pkg!=versions.end() && pkg->second!="unknown"){
+                    row.version=pkg->second;
+                    if(row.kind!=3)row.kind=NativePackage;
+                }
                 if(row.version=="unknown" || row.version=="0.0.0")row.version=manifestVersion(xml);
                 if(row.version=="0.0.0")row.version="unknown";
                 if(live)row.enabled=1;
@@ -306,7 +311,7 @@ inline const char* name(const Row& r){return r.id=="NbtAad"?"Android Auto":r.id.
 inline unsigned icon(const Row& r){return r.id=="NbtAad"?55002:55003;}
 inline std::string summary(const Row& r){
     if(r.kind==2)return "Installed program | "+versionLabel(r);
-    return std::string(r.kind==4?"Adopted":r.kind==3?"Managed plugin":"Not managed")+
+    return std::string(r.kind==4?"Adopted":(r.kind==3 || r.kind==NativePackage)?"Managed plugin":"Not managed")+
         " | "+(r.enabled==1?"Enabled":r.enabled==0?"Disabled":"State unknown")+" | "+versionLabel(r);
 }
 inline const char* note(const Row& r){return r.enabled==2||r.autostart==2?"This setting cannot be read, so it stays locked.":
