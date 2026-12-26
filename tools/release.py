@@ -27,7 +27,7 @@ LIMIT = 64 * 1024 * 1024
 
 
 
-REPO = "spector15155/nbt-plugin-manager"
+REPO = "spector15155/nbt-store-manager"
 DOMAIN = b"NBT-STORE-RELEASE-1\n"
 HELPERS = {
     "manual/discovery": "manual-discovery", "manual/load": "manual-load",

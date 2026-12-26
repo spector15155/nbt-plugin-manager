@@ -95,8 +95,9 @@ text::Id autostartError(const std::string& detail){
 void settingsAvailability(){
     if(selected>=catalog.rows.size())return;
     const npm::uicatalog::Row& row=catalog.rows[selected];bool idle=!controlPending && controlChild<=0;
-    property(72,3,row.enabled!=2);property(73,3,row.autostart!=2);
-    property(72,1,idle && row.enabled!=2);property(73,1,idle && row.autostart!=2);
+    const bool loadable=row.source==0 && row.enabled==1;
+    property(72,3,loadable);property(76,3,loadable);property(73,3,row.autostart!=2);
+    property(72,1,idle && loadable);property(76,1,idle && loadable);property(73,1,idle && row.autostart!=2);
     property(77,3,row.kind==0);property(77,1,idle && row.kind==0);
 }
 void controlMessage(text::Id label,const std::string& code=std::string()){
@@ -154,7 +155,7 @@ void renderDetail(unsigned index){
     property(70,3,known);
     app->updateModel(42,bmw::TextID(row.kind==4?text::Adopted:(row.kind==3 || row.kind==npm::uicatalog::NativePackage)?text::Managed:text::Unmanaged));
     property(79,3,row.source==2);
-    app->updateModel(5,bmw::TextID(row.enabled==1?text::StopNow:text::LoadNow));app->updateModel(44,row.autostart==1);
+    app->updateModel(5,bmw::TextID(text::LoadNow));app->updateModel(44,row.autostart==1);
     settingsAvailability();
     if(selected==controlIndex && lastControlText!=text::None)detailMessage(lastControlText,lastControlCode);
     else detailMessage(row.kind==0?text::AdoptHint:row.enabled==2||row.autostart==2?text::SettingsUnknown:text::None);
@@ -250,8 +251,6 @@ void poll(void*) try {
                     if(selected==controlIndex)app->updateModel(44,controlEnable);
                     controlMessage(text::AutostartSaved);
                 }else{
-                    row.enabled=controlEnable?1:0;
-                    if(selected==controlIndex)app->updateModel(5,bmw::TextID(controlEnable?text::StopNow:text::LoadNow));
                     controlMessage(controlEnable?text::LoadAccepted:text::UnloadAccepted);
                 }
             }else controlMessage(controlAutostart?autostartError(detail):text::RequestFailed,errorCode(detail));
@@ -272,14 +271,14 @@ bool adopt(void*,const bmw::Parcel& parcel) try {
     if(controlIndex==selected)lastControlText=text::None;
     return openRow(&rowSlots[selected],parcel);
 }catch(...){callbackFailed();return false;}
-bool applyToggle(bool enabledControl,const bmw::Parcel&) try {
+bool applyToggle(bool enabledControl,const bmw::Parcel&,bool start=false) try {
     if(!app || !catalogReady || failed || controlPending || controlChild>0 || selected>=catalog.rows.size())return false;
     npm::uicatalog::Row& row=catalog.rows[selected];
     try{
         npm::Layout layout(settings.prefix());
         if(readerPending || child>0 || (enabledControl?row.enabled:row.autostart)>1)return false;
         if(enabledControl)npm::uicatalog::requireLoadTarget(layout,row);
-        const bool turnOn=(enabledControl?row.enabled:row.autostart)==0;
+        const bool turnOn=enabledControl?start:row.autostart==0;
         std::string output=settings.file("plugin-control");
         if(npm::exists(output))npm::need(unlink(output.c_str())==0,"PM028","Cannot clear the previous plugin request");
         int fd=open(output.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NONBLOCK,0600);
@@ -298,7 +297,8 @@ bool applyToggle(bool enabledControl,const bmw::Parcel&) try {
         if(!polling){polling=true;app->post(reinterpret_cast<bmw::Runnable*>(&runner),750);}return true;
     }catch(const std::exception& e){controlIndex=selected;controlMessage(enabledControl?text::RequestFailed:autostartError(e.what()),errorCode(e.what()));return false;}
 }catch(...){callbackFailed();return false;}
-bool toggleEnabled(void*,const bmw::Parcel& parcel){return applyToggle(true,parcel);}
+bool toggleEnabled(void*,const bmw::Parcel& parcel){return applyToggle(true,parcel,true);}
+bool stopPlugin(void*,const bmw::Parcel& parcel){return applyToggle(true,parcel,false);}
 bool toggleAutostart(void*,const bmw::Parcel& parcel){return applyToggle(false,parcel);}
 __attribute__((unused)) bool unavailable(void*,const bmw::Parcel&) try {return false;}catch(...){return false;}
 bool focused(void* state,const bmw::Parcel& p) try {
@@ -318,6 +318,7 @@ bool init(bmw::PluginApp* self) try {
     void** base = reinterpret_cast<void**>(dlsym(RTLD_DEFAULT, "_ZTVN3bmw8RunnableE"));
     if (!base) { failed = true; listMessage(text::HmiUnavailable,"PM002"); return false; }
     bmw::ActionDelegate enableAction;enableAction.object=self;enableAction.stub=&toggleEnabled;self->addHandler(130,enableAction);
+    enableAction.stub=&stopPlugin;self->addHandler(133,enableAction);
     bmw::ActionDelegate autostartAction;autostartAction.object=self;autostartAction.stub=&toggleAutostart;self->addHandler(131,autostartAction);
     bmw::ActionDelegate adoptAction;adoptAction.object=self;adoptAction.stub=&adopt;self->addHandler(132,adoptAction);
     for(unsigned i=0;i<npm::uicatalog::MaxRows;++i){rowSlots[i]=i;bmw::ActionDelegate row;row.object=&rowSlots[i];row.stub=&openRow;self->addHandler(320+i,row);}

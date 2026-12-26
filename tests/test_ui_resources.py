@@ -51,6 +51,7 @@ class UiResourcesTests(unittest.TestCase):
     self.assertEqual(before,{p.name:p.read_bytes() for p in self.out.iterdir()})
  def test_hmi_resource_budget_uses_one_shared_detail_page_and_small_ids(self):
     self.assertLessEqual(len(list(self.xml.find('.//models'))),81)
+    self.assertEqual(self.xml.find('.//button[@id="76"]').get('action'),'133')
     self.assertLess((self.out/'NpmManager.xml').stat().st_size,16384)
     for elements in (list(self.xml.find('.//models')),list(self.xml.find('.//actions')),self.xml.findall('.//components/*')):
         self.assertLess(max(int(x.get('id')) for x in elements),352)

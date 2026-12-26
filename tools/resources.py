@@ -39,12 +39,12 @@ def generate(out):
     text_model(3,'Store');E.SubElement(models,'imageIdModel',id='4',imageId='55001')
     E.SubElement(models,'raPreviewModel',id='13',modelType='StatePreview',previewState='10')
     # No on-screen Back on plugin details: iDrive controller / parentId handles return.
-    for model,name in ((5,'LoadNow'),(6,'Autostart'),(7,'AddToManager'),
-                       (11,'InstalledPlugins'),(15,'InstalledPlugins'),(42,'Unmanaged'),(45,'AdoptHint'),
+    for model,name in ((5,'LoadNow'),(8,'StopNow'),(6,'Autostart'),(7,'AddToManager'),
+                       (11,'InstalledPlugins'),(42,'Unmanaged'),(45,'AdoptHint'),
                        (47,'VersionUnknown'),(48,'UserPartition')):text_model(model,name)
     E.SubElement(models,'raDataModel',id='14')
     events=E.SubElement(app,'events');E.SubElement(events,'focusEvent',id='50',target='14')
-    states=E.SubElement(app,'hmiStates');home=E.SubElement(states,'hmiState',id='10',text=texts['InstalledPlugins'][1],textModel='15')
+    states=E.SubElement(app,'hmiStates');home=E.SubElement(states,'hmiState',id='10',text=texts['InstalledPlugins'][1],textModel='3')
     components=E.SubElement(home,'components');properties(E.SubElement(components,'label',id='12',model='11'),p3=False)
     properties(E.SubElement(components,'label',id='13',model='14'),p3=False)
     for i in range(ROWS):
@@ -59,6 +59,8 @@ def generate(out):
         properties(E.SubElement(detail,'label',id=str(component),model=str(model)),p3=visible)
     E.SubElement(actions,'raAction',id='130')
     properties(E.SubElement(detail,'button',id='72',action='130',model='5'),p1=False,p3=False)
+    E.SubElement(actions,'raAction',id='133')
+    properties(E.SubElement(detail,'button',id='76',action='133',model='8'),p1=False,p3=False)
     E.SubElement(actions,'raAction',id='131')
     properties(E.SubElement(detail,'checkbox',id='73',action='131',model='44',textModel='6',text=texts['Autostart'][1]),p1=False,p3=False)
     E.SubElement(actions,'raAction',id='132')

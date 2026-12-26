@@ -51,11 +51,11 @@ int main(int argc,char** argv){
     assert(fixture::images[240]==55002 && fixture::images[241]==55003);
     for(unsigned i=0;i<8;++i){rowSlots[i]=i;assert(fixture::properties[(280+i)*100UL+3]==(i<3));}
     bmw::Parcel requested(true);assert(openRow(&rowSlots[0],requested));assert(fixture::event==50);
-    assert(fixture::textIds[5]==text::StopNow && fixture::booleans[44]);assert(fixture::properties[7201] && fixture::properties[7301]);
+    assert(fixture::textIds[5]==text::LoadNow && fixture::properties[7601] && fixture::booleans[44]);assert(fixture::properties[7201] && fixture::properties[7301]);
     data.rows[0].autostart=0;std::swap(data.rows[0],data.rows[1]);render(data);
     assert(selected==1 && !fixture::booleans[44]);
     std::swap(data.rows[0],data.rows[1]);render(data);
-    assert(openRow(&rowSlots[2],requested));assert(!fixture::properties[7203] && !fixture::properties[7303]);
+    assert(openRow(&rowSlots[2],requested));assert(!fixture::properties[7203] && !fixture::properties[7603] && !fixture::properties[7303]);
     assert(fixture::properties[7701] && fixture::properties[7703]);
     assert(adopt(0,requested));assert(catalog.rows[2].kind==4);assert(fixture::textIds[42]==text::Adopted);
     assert(fixture::textIds[47]==text::Version && fixture::strings[41]=="1.2.3");assert(!fixture::properties[7701]);
@@ -79,13 +79,13 @@ int main(int argc,char** argv){
     polling=true;readerPending=true;readerDeadline=monotonic()+20000000000ULL;child=123;poll(0);assert(readerPending && !failed);
     readerDeadline=1;poll(0);assert(!readerPending && failed && !polling && fixture::textIds[11]==text::ListTimeout);
     // A late PluginLoad result belongs to the original row, even after navigation.
-    failed=false;data.rows.clear();row.id="NpmFirst";row.kind=3;row.enabled=0;row.autostart=0;data.rows.push_back(row);
+    failed=false;data.rows.clear();row.id="NpmFirst";row.kind=3;row.enabled=1;row.autostart=0;data.rows.push_back(row);
     row.id="NpmSecond";data.rows.push_back(row);render(data);
     controlIndex=0;controlEnable=true;controlPending=true;controlChild=456;controlDeadline=monotonic()+25000000000ULL;polling=true;
     assert(openRow(&rowSlots[1],requested));assert(!fixture::properties[7201] && !fixture::properties[7301]);
     assert(!toggleAutostart(0,requested));assert(!adopt(0,requested));
     npm::atomicText(settings.file("plugin-control"),"NBTPM-CONTROL-1\nstatus=complete\n");waitMode=2;poll(0);
-    assert(catalog.rows[0].enabled==1 && catalog.rows[1].enabled==0 && selected==1);
+    assert(catalog.rows[0].enabled==1 && catalog.rows[1].enabled==1 && selected==1);
     assert(fixture::textIds[5]==text::LoadNow && fixture::properties[7201] && fixture::properties[7301]);
     // Results for autostart update the requested row after navigation.
     controlAutostart=true;controlIndex=0;controlEnable=true;controlPending=true;controlChild=456;polling=true;

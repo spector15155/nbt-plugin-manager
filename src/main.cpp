@@ -5,19 +5,7 @@
 #include "operation_lock.hpp"
 #include "ui_catalog.hpp"
 #ifdef __QNX__
-#include "qnx_process.hpp"
 #include "vehicle_speed.hpp"
-static void annotateRunning(npm::uicatalog::Catalog& catalog,unsigned pid){
-    npm::QnxProcess process(pid);
-    std::vector<npm::modules::Segment> maps=process.maps();
-    std::string names;unsigned unresolved=0;
-    for(size_t i=0;i<maps.size();++i){if(!maps[i].elf)continue;std::string path;
-        if(!process.name(maps[i].address,path)){++unresolved;continue;}names+="\n"+path;}
-    if(unresolved)return;
-    for(size_t i=0;i<catalog.rows.size();++i){npm::uicatalog::Row& row=catalog.rows[i];if(row.enabled>1)continue;
-        bool loaded=names.find("/"+row.id+"/")!=std::string::npos || names.find("lib"+row.id+".so")!=std::string::npos;
-        row.enabled=loaded?1:0;}
-}
 #endif
 #if !defined(NBTPM_HOST) && !defined(NBTPM_LAB)
 #error The mutating manager is lab-only. Build nbtpm-inspect for diagnostics.
@@ -139,9 +127,6 @@ static void ui(const std::string& action, const std::string& parameter,const std
         int current=atoi(parameter.c_str());need(current>0 && current==getppid(),"PM028","Inventory must be requested by the calling HMI process");
         need(uicatalog::requestId(request),"PM028","Invalid inventory request");
         uicatalog::Catalog listed=uicatalog::collect(layout);
-#ifdef __QNX__
-        try{annotateRunning(listed,(unsigned)current);}catch(...){}
-#endif
         atomicText(layout.settingsRoot.file("ui-catalog"),uicatalog::encode(listed,(unsigned)current,request));return;
     }
     if(action=="plugin-autostart"){
@@ -173,7 +158,7 @@ static void ui(const std::string& action, const std::string& parameter,const std
             if (previous > 0 && previous != current && !processAlive(previous)) unlink((ram() + ".reboot").c_str());
         }
         atomicText(ram() + ".session", parameter + "\n"); cancelTicket();
-        status("NBT Plugin Manager", "USB packages / managed plugins", exists(layout.state + "/pending") ? "PM011: Recovery required" : "Scan to select a package"); return;
+        status("NBT Store Manager", "USB packages / managed plugins", exists(layout.state + "/pending") ? "PM011: Recovery required" : "Scan to select a package"); return;
     }
     if (action == "confirm") {
         std::istringstream in(read(ram() + ".ticket", 2048)); std::string op, arg, ticket, extra; long created;

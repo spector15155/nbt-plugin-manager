@@ -1,6 +1,6 @@
-# NBT Plugin Manager
+# NBT Store Manager
 
-NBT Plugin Manager runs on BMW NBT Evo head units with iDrive 5 or 6. It adds a Store screen to iDrive where you can browse installed plugins, check their versions and enable or disable them. A companion agent connects the head unit to NBT Store on Android over Bluetooth.
+NBT Store Manager runs on BMW NBT Evo head units with iDrive 5 or 6. It adds a Store screen to iDrive where you can browse installed plugins, check their versions and start or stop them independently of autostart. A companion agent connects the head unit to NBT Store on Android over Bluetooth.
 
 > [!WARNING]
 > The HMI and package installer are experimental. Store and agent startup do not require a specific firmware hash. The ID5 filesystem layout, ARM ELF binaries and compatible DSI interfaces are still required. These checks cannot guarantee ABI compatibility. Read the [bench requirements](docs/SAFETY.md) and [recovery procedure](docs/RECOVERY.md) before testing on hardware.
@@ -31,7 +31,7 @@ The additional binaries go into `build/lab/`. Keep the HMI and its helper from t
 
 ## Release the Store and Bluetooth agent
 
-The [release tool](tools/release.py) builds the QNX components on Windows. The Android app downloads a single signed kit from [GitHub Releases](https://github.com/spector15155/nbt-plugin-manager/releases). The release tag versions the whole kit. The Store and agent keep their own versions.
+The [release tool](tools/release.py) builds the QNX components on Windows. The Android app downloads a single signed kit from [GitHub Releases](https://github.com/spector15155/nbt-store-manager/releases). The release tag versions the whole kit. The Store and agent keep their own versions.
 
 Use Python 3.10+ with `cryptography`, QNX SDP 6.5 and the existing RSA-2048 agent key outside the workspace. The default key path is `~/.nbt-store/agent-signing.pem`. Set `NBT_AGENT_SIGNING_KEY` to override it. The Android app must trust the matching public key.
 
